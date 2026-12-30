@@ -1,0 +1,218 @@
+@import 'tailwindcss' source('../');
+
+@import 'tw-animate-css';
+@import '@fontsource/grenze-gotisch/700.css';
+@import '@fontsource/grenze-gotisch/900.css';
+@import '@fontsource/alegreya-sans/400.css';
+@import '@fontsource/alegreya-sans/500.css';
+@import '@fontsource/alegreya-sans/700.css';
+@import '@fontsource/martian-mono/400.css';
+@import '@fontsource/martian-mono/600.css';
+
+@custom-variant dark (&:is(.dark *));
+
+body {
+  @apply m-0;
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* One night palette: the game has no light mode. */
+:root {
+  --font-body: 'Alegreya Sans', 'Segoe UI', sans-serif;
+  --font-heading: 'Grenze Gotisch', Georgia, serif;
+  --font-readout: 'Martian Mono', 'Consolas', monospace;
+  --content-width: 76rem;
+  --reading-width: 42rem;
+  --background: #0c1315;
+  --foreground: #e8e2d0;
+  --card: #131c1e;
+  --card-foreground: #e8e2d0;
+  --popover: #131c1e;
+  --popover-foreground: #e8e2d0;
+  --primary: #e8e2d0;
+  --primary-foreground: #10181a;
+  --secondary: #223033;
+  --secondary-foreground: #e8e2d0;
+  --muted: #1a2527;
+  --muted-foreground: #a9b3aa;
+  --accent: #26363a;
+  --accent-foreground: #e8e2d0;
+  --destructive: #c4452f;
+  --destructive-foreground: #fff4ea;
+  --border: rgb(232 226 208 / 0.17);
+  --input: rgb(232 226 208 / 0.28);
+  --ring: #dca045;
+  --lamp: #dca045;
+  --spirit: #93d3ba;
+  --radius: 0.2rem;
+}
+
+@theme inline {
+  --font-sans: var(--font-body);
+  --font-display: var(--font-heading);
+  --font-mono: var(--font-readout);
+  --color-lamp: var(--lamp);
+  --color-spirit: var(--spirit);
+  --container-content: var(--content-width);
+  --container-reading: var(--reading-width);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+}
+
+/* Game overlays ---------------------------------------------------------- */
+
+.game-root {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  user-select: none;
+  background: var(--background);
+}
+
+.game-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  outline: none;
+}
+
+.hud-text {
+  text-shadow:
+    0 1px 2px rgb(5 10 11 / 0.95),
+    0 0 12px rgb(5 10 11 / 0.7);
+}
+
+.menu-shade {
+  background: linear-gradient(
+    90deg,
+    rgb(8 14 15 / 0.9) 0%,
+    rgb(8 14 15 / 0.66) 34%,
+    rgb(8 14 15 / 0) 66%
+  );
+}
+
+.menu-item {
+  position: relative;
+  transition:
+    transform 180ms ease,
+    color 180ms ease;
+}
+.menu-item::before {
+  content: '';
+  position: absolute;
+  left: -1.35rem;
+  top: 50%;
+  width: 0.6rem;
+  height: 0.6rem;
+  margin-top: -0.3rem;
+  border-radius: 50%;
+  background: var(--destructive);
+  transform: scale(0);
+  transition: transform 180ms ease;
+}
+.menu-item:is(:hover, :focus-visible):not(:disabled) {
+  transform: translateX(1.35rem);
+  color: #fffaf0;
+}
+.menu-item:is(:hover, :focus-visible):not(:disabled)::before {
+  transform: scale(1);
+}
+
+.scanlines {
+  background: repeating-linear-gradient(
+    0deg,
+    rgb(5 12 10 / 0.16) 0 1px,
+    transparent 1px 3px
+  );
+}
+
+.hit-flash {
+  background: radial-gradient(
+    ellipse at center,
+    transparent 42%,
+    rgb(140 26 14 / 0.72) 100%
+  );
+  animation: hit-fade 1s ease-out forwards;
+}
+
+.danger-edge {
+  background: radial-gradient(
+    ellipse at center,
+    transparent 55%,
+    rgb(3 6 7 / 0.78) 100%
+  );
+}
+
+.rise {
+  animation: rise 420ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.credits-roll {
+  animation: credits 46s linear forwards;
+}
+
+@keyframes hit-fade {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes credits {
+  from {
+    transform: translateY(70vh);
+  }
+  to {
+    transform: translateY(-100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise,
+  .menu-item,
+  .menu-item::before {
+    animation: none;
+    transition: none;
+  }
+  .credits-roll {
+    animation: none;
+  }
+}
