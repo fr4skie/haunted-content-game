@@ -8,6 +8,7 @@ import { clamp, createRng, type Rng } from '../core/math'
 import type { EvidenceTarget } from '../systems/recorder'
 import { Colliders } from './colliders'
 import { box, merge, part } from './kit'
+import { missionItemGeometry, missionMarker } from './missionItems'
 import * as props from './props'
 import type { Interactable, Point, World, Zone } from './types'
 
@@ -437,7 +438,8 @@ export function buildLawangSewu(): World {
     id: string, item: ItemId, label: string, x: number, z: number, evidence = false,
   ): Interactable => {
     const object = new Group()
-    object.add(new Mesh(props.itemGeometry(item, rng), matte))
+    object.add(new Mesh(missionItemGeometry(item, rng), matte))
+    if (item === 'battery' || item === 'gate-key') object.add(missionMarker())
     object.position.set(x, height(x, z) + 0.05, z)
     group.add(object)
     return { id, x, z, y: object.position.y, label, kind: 'item', item, evidence, taken: false, object }
@@ -449,6 +451,10 @@ export function buildLawangSewu(): World {
     pickup('l-drink-2', 'energy-drink', 'Ambil Energy Drink', 9, -31),
     pickup('l-note-1', 'keeper-notes', 'Ambil Catatan Penjaga', 31, -27, true),
     pickup('l-note-2', 'keeper-notes', 'Ambil Arsip Lama', -28, -29, true),
+    pickup('l-gate-key', 'gate-key', 'Ambil Kunci', 32.3, -24),
+    pickup('l-battery-1', 'battery', 'Ambil Baterai Cadangan', -2, 19),
+    pickup('l-battery-2', 'battery', 'Ambil Baterai Cadangan', -16, 9),
+    pickup('l-battery-3', 'battery', 'Ambil Baterai Cadangan', 24, -9),
     { id: 'exit', x: -25, z: 12, y: 1.2, label: 'Keluar lewat gerbang samping', kind: 'extraction', taken: false, object: null },
   ]
 

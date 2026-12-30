@@ -8,6 +8,7 @@ import type { EvidenceTarget } from '../systems/recorder'
 import { Colliders } from './colliders'
 import { bamboo, banyan, frangipani, grassTuft } from './flora'
 import { merge, part } from './kit'
+import { missionItemGeometry, missionMarker } from './missionItems'
 import * as props from './props'
 import type { Interactable, Point, World, Zone } from './types'
 
@@ -135,7 +136,8 @@ export function buildTrunyan(): World {
     id: string, item: ItemId, label: string, x: number, z: number, evidence = false,
   ): Interactable => {
     const object = new Group()
-    object.add(new Mesh(props.itemGeometry(item, rng), matte))
+    object.add(new Mesh(missionItemGeometry(item, rng), matte))
+    if (item === 'battery' || item === 'gate-key') object.add(missionMarker())
     object.position.set(x, height(x, z) + 0.05, z)
     group.add(object)
     return { id, x, z, y: object.position.y, label, kind: 'item', item, evidence, taken: false, object }
@@ -147,6 +149,10 @@ export function buildTrunyan(): World {
     pickup('t-drink-2', 'energy-drink', 'Ambil Energy Drink', 3, -8),
     pickup('t-note-1', 'keeper-notes', 'Ambil Catatan Lama', 21, 5, true),
     pickup('t-note-2', 'keeper-notes', 'Ambil Catatan Pondok', 28, -25.5, true),
+    pickup('t-gate-key', 'gate-key', 'Ambil Kunci', 4, -36.5),
+    pickup('t-battery-1', 'battery', 'Ambil Baterai Cadangan', 1.5, 24),
+    pickup('t-battery-2', 'battery', 'Ambil Baterai Cadangan', 13, 9.5),
+    pickup('t-battery-3', 'battery', 'Ambil Baterai Cadangan', 26.5, -12),
     { id: 'exit', x: -24.5, z: 8, y: 1.2, label: 'Naik perahu di dermaga', kind: 'extraction', taken: false, object: null },
   ]
 

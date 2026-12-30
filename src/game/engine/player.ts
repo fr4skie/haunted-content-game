@@ -1,5 +1,5 @@
 import { Vector3 } from 'three'
-import { PLAYER } from '../config/tuning'
+import { BATTERY, PLAYER } from '../config/tuning'
 import { clamp, damp } from '../core/math'
 import type { Surface, World } from '../world/types'
 import type { MovementState } from '../systems/recorder'
@@ -17,6 +17,7 @@ export class Player {
   health: number = PLAYER.maxHealth
   energy: number = PLAYER.maxEnergy
   exhausted = false
+  battery: number = BATTERY.start
   disrupted = 0
   bob = 0
   travelled = 0
@@ -93,7 +94,18 @@ export class Player {
     this.disrupted = PLAYER.disruptedSec
   }
 
-  restore(effect: { health?: number; energy?: number }) {
+  /** Returns true only on the frame the battery runs out. */
+  drainBattery(dt: number, active: { torch: boolean; nightVision: boolean }) {
+    if (this.battery <= 0) return false
+    const rate =
+      (active.torch ? BATTERY.torchDrainPerSec : 0) +
+      (active.nightVision ? BATTERY.nightVisionDrainPerSec : 0)
+    this.battery = Math.max(0, this.battery - rate * dt)
+    return this.battery === 0
+  }
+
+  restore(effect: { health?: number; energy?: number; battery?: number }) {
+    this.battery = Math.min(BATTERY.max, this.battery + (effect.battery ?? 0))
     this.health = Math.min(PLAYER.maxHealth, this.health + (effect.health ?? 0))
     this.energy = Math.min(PLAYER.maxEnergy, this.energy + (effect.energy ?? 0))
     if (this.energy >= PLAYER.sprintUnlockEnergy) this.exhausted = false

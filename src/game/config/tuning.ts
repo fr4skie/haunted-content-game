@@ -45,7 +45,18 @@ export const INVENTORY = {
   stackLimit: 1,
 } as const
 
-export const ITEM_EFFECT = { firstAid: 40, energyDrink: 50 } as const
+export const ITEM_EFFECT = { firstAid: 40, energyDrink: 50, battery: 50 } as const
+
+/** PENDING: not in the GDD yet. Senter and Night Vision drains add up. */
+export const BATTERY = {
+  max: 100,
+  start: 100,
+  /** 0.4 = about 4 minutes of torch on a full charge. */
+  torchDrainPerSec: 0.4,
+  /** 0.9 = about 1 minute 50 seconds of Night Vision. */
+  nightVisionDrainPerSec: 0.9,
+  low: 20,
+} as const
 
 export type FailTrigger = 'none' | 'time-limit' | 'captured'
 

@@ -193,6 +193,8 @@ export function itemGeometry(item: ItemId, rng: Rng): BufferGeometry {
       parts.push(part(box(0.03, 0.02, 0.13), 0xc2a566, { p: [0, 0.02, 0.19] }, 0.04, rng))
       parts.push(part(box(0.09, 0.02, 0.03), 0xc2a566, { p: [0, 0.02, 0.17] }, 0.04, rng))
       return merge(parts)
-    }
   }
+  default:
+    return box(0.25, 0.25, 0.25)
+}
 }

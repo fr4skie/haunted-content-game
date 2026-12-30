@@ -1,4 +1,6 @@
 import {
+  Battery,
+  BatteryLow,
   Check,
   Circle,
   Eye,
@@ -11,6 +13,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { BATTERY } from '../config/tuning'
 import type { HudState } from '../engine/hud'
 import { formatNumber, formatPercent, formatTime } from './format'
 import type { TimedNotice } from './GameLayer'
@@ -185,6 +188,19 @@ function Vitals({ hud }: { hud: HudState }) {
         value={hud.energy}
         color="bg-lamp"
         icon={<Zap aria-hidden className="size-5" />}
+      />
+      <Bar
+        label="Baterai"
+        note={hud.battery <= 0 ? 'Habis' : hud.battery <= BATTERY.low ? 'Lemah' : null}
+        value={hud.battery}
+        color="bg-spirit"
+        icon={
+          hud.battery <= BATTERY.low ? (
+            <BatteryLow aria-hidden className="size-5 text-lamp" />
+          ) : (
+            <Battery aria-hidden className="size-5" />
+          )
+        }
       />
     </div>
   )

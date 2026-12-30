@@ -3,7 +3,7 @@ import type { AudioEngine } from '../audio/audio'
 import type { CommentTag } from '../config/comments'
 import { ITEMS } from '../config/items'
 import type { MapId, MissionDef } from '../config/maps'
-import { CAMERA, PLAYER } from '../config/tuning'
+import { BATTERY, CAMERA, PLAYER } from '../config/tuning'
 import type { Action } from '../core/input'
 import { angleDelta, clamp, damp } from '../core/math'
 import type { Settings } from '../core/save'
@@ -106,6 +106,10 @@ export class Session {
         }
         break
       case 'flashlight':
+        if (!this.torch && this.player.battery <= 0) {
+          this.denyEmptyBattery()
+          break
+        }
         this.torch = !this.torch
         this.hintsDone.add('torch')
         this.stage.setTorch(this.torch)
@@ -113,6 +117,10 @@ export class Session {
         break
       case 'nightVision':
         if (!this.raised) break
+        if (!this.nightVision && this.player.battery <= 0) {
+          this.denyEmptyBattery()
+          break
+        }
         this.nightVision = !this.nightVision
         this.stage.setNightVision(this.nightVision)
         this.audio.play('interference')
@@ -150,11 +158,27 @@ export class Session {
     }
   }
 
+  private denyEmptyBattery() {
+    this.audio.play('denied')
+    this.events.notice({
+      tone: 'info',
+      title: 'Baterai habis',
+      detail: 'Pakai Baterai Cadangan dari inventory.',
+    })
+  }
+
   private interact() {
     const item = this.focused
     if (!item) return
     if (item.kind === 'extraction') {
-      if (this.mission.phase === 'extract') {
+      if (!this.inventory.has('gate-key')) {
+        this.audio.play('denied')
+        this.events.notice({
+          tone: 'warning',
+          title: 'Jalan keluar terkunci',
+          detail: 'Cari kuncinya di area ini terlebih dahulu.',
+        })
+      } else if (this.mission.phase === 'extract') {
         this.audio.play('gate')
         this.finish('complete')
       } else {
@@ -200,6 +224,7 @@ export class Session {
     const result = this.inventory.use(index, {
       healthFull: this.player.health >= PLAYER.maxHealth,
       energyFull: this.player.energy >= PLAYER.maxEnergy,
+      batteryFull: this.player.battery >= BATTERY.max,
     })
     if (result.ok) {
       this.player.restore(ITEMS[result.item].effect ?? {})
@@ -209,9 +234,10 @@ export class Session {
     this.audio.play('denied')
     return {
       empty: 'Slot ini kosong.',
-      'not-usable': 'Benda ini hanya barang bukti.',
+      'not-usable': 'Benda ini tidak bisa dipakai langsung.',
       'health-full': 'Health masih penuh.',
       'energy-full': 'Energy masih penuh.',
+      'battery-full': 'Baterai masih penuh.',
     }[result.reason]
   }
 
@@ -270,6 +296,13 @@ export class Session {
     this.zoom += (this.zoomGoal - this.zoom) * damp(9, dt)
     player.look(look.x, look.y, this.settings().sensitivity, this.zoom)
     player.update(dt, move)
+    if (player.drainBattery(dt, { torch: this.torch, nightVision: this.nightVision })) {
+      this.torch = false
+      this.nightVision = false
+      stage.setTorch(false)
+      stage.setNightVision(false)
+      this.denyEmptyBattery()
+    }
 
     // Camera placement
     this.shake = Math.max(0, this.shake - dt * 1.8)
@@ -485,13 +518,17 @@ export class Session {
     return {
       health: player.health,
       energy: player.energy,
+      battery: player.battery,
       exhausted: player.exhausted,
       lowEnergy: player.energy < PLAYER.lowEnergy,
       critical: player.health <= PLAYER.criticalHealth,
       hits: mission.hits,
       danger: this.danger,
       phase: mission.phase,
-      objective: mission.objective,
+      objective:
+        mission.phase === 'extract' && !this.inventory.has('gate-key')
+          ? 'Cari kunci jalan keluar'
+          : mission.objective,
       sides: mission.sides,
       compass: {
         bearing: this.bearingTo(goal.x, goal.z),
@@ -501,7 +538,9 @@ export class Session {
       prompt: this.focused
         ? {
             text: this.focused.label,
-            ready: this.focused.kind === 'item' || mission.phase === 'extract',
+            ready:
+              this.focused.kind === 'item' ||
+              (mission.phase === 'extract' && this.inventory.has('gate-key')),
           }
         : null,
       hint: this.hint(),

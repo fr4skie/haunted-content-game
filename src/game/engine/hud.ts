@@ -7,6 +7,7 @@ import type { LiveSubject } from '../systems/recorder'
 export interface HudState {
   health: number
   energy: number
+  battery: number
   exhausted: boolean
   lowEnergy: boolean
   critical: boolean

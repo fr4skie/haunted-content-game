@@ -1,4 +1,4 @@
-import { BookOpen, BriefcaseMedical, CupSoda, Gem, X } from 'lucide-react'
+import { BatteryCharging, BookOpen, BriefcaseMedical, CupSoda, Gem, KeyRound, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { ITEMS, type ItemId } from '../config/items'
@@ -10,6 +10,8 @@ const ICONS: Record<ItemId, typeof X> = {
   'energy-drink': CupSoda,
   'keeper-notes': BookOpen,
   'old-rosary': Gem,
+  battery: BatteryCharging,
+  'gate-key': KeyRound,
 }
 
 export function InventoryPanel({ hud, engine }: { hud: HudState; engine: Engine }) {
@@ -64,7 +66,11 @@ export function InventoryPanel({ hud, engine }: { hud: HudState; engine: Engine 
                     Pakai
                   </Button>
                 ) : (
-                  <p className="mt-auto">Barang bukti, tidak bisa dipakai.</p>
+                  <p className="mt-auto">
+                    {item.category === 'key'
+                      ? 'Kunci dipakai otomatis saat membuka jalan keluar.'
+                      : 'Barang bukti, tidak bisa dipakai.'}
+                  </p>
                 )}
               </>
             ) : (
@@ -82,7 +88,7 @@ export function InventoryPanel({ hud, engine }: { hud: HudState; engine: Engine 
           </div>
         </div>
         <p className="mt-6 text-muted-foreground">
-          Health {Math.ceil(hud.health)}, Energy {Math.ceil(hud.energy)}. Tekan I untuk kembali.
+          Health {Math.ceil(hud.health)}, Energy {Math.ceil(hud.energy)}, Baterai {Math.ceil(hud.battery)}%. Tekan I untuk kembali.
         </p>
       </div>
     </section>

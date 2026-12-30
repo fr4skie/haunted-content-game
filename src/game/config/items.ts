@@ -1,13 +1,13 @@
 import { ITEM_EFFECT } from './tuning'
 
-export type ItemId = 'first-aid' | 'energy-drink' | 'keeper-notes' | 'old-rosary'
+export type ItemId = 'first-aid' | 'energy-drink' | 'keeper-notes' | 'old-rosary' | 'battery' | 'gate-key'
 
 export interface ItemDef {
   id: ItemId
   name: string
-  category: 'consumable' | 'evidence'
+  category: 'consumable' | 'evidence' | 'key'
   description: string
-  effect?: { health?: number; energy?: number }
+  effect?: { health?: number; energy?: number; battery?: number }
 }
 
 export const ITEMS: Record<ItemId, ItemDef> = {
@@ -24,6 +24,19 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     category: 'consumable',
     description: `Kaleng minuman dari warung depan. Memulihkan ${ITEM_EFFECT.energyDrink} Energy.`,
     effect: { energy: ITEM_EFFECT.energyDrink },
+  },
+  battery: {
+    id: 'battery',
+    name: 'Baterai Cadangan',
+    category: 'consumable',
+    description: `Baterai untuk senter dan kamera. Memulihkan ${ITEM_EFFECT.battery}% Baterai.`,
+    effect: { battery: ITEM_EFFECT.battery },
+  },
+  'gate-key': {
+    id: 'gate-key',
+    name: 'Kunci Jalan Keluar',
+    category: 'key',
+    description: 'Kunci berkarat untuk membuka jalan pulang.',
   },
   'keeper-notes': {
     id: 'keeper-notes',

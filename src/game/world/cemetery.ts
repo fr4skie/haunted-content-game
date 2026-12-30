@@ -19,6 +19,7 @@ import type { EvidenceTarget } from '../systems/recorder'
 import { Colliders } from './colliders'
 import { backdropTree, bamboo, banyan, frangipani, grassTuft } from './flora'
 import { box, merge, part } from './kit'
+import { missionItemGeometry } from './missionItems'
 import * as props from './props'
 import type { Interactable, Point, World, Zone } from './types'
 
@@ -196,7 +197,7 @@ export function buildCemetery(): World {
     evidence = false,
   ): Interactable => {
     const object = new Group()
-    const mesh = new Mesh(props.itemGeometry(item, rng), matte)
+    const mesh = new Mesh(missionItemGeometry(item, rng), matte)
     const marker = new Mesh(
       new PlaneGeometry(0.7, 0.7).rotateX(-Math.PI / 2),
       new MeshBasicMaterial({
@@ -219,6 +220,10 @@ export function buildCemetery(): World {
     pickup('drink-1', 'energy-drink', 'Ambil Energy Drink', -11.5, 11.4),
     pickup('drink-2', 'energy-drink', 'Ambil Energy Drink', 21, 0.6),
     pickup('drink-3', 'energy-drink', 'Ambil Energy Drink', 3.4, -11),
+    pickup('gate-key', 'gate-key', 'Ambil Kunci', -36.5, -35.5),
+    pickup('battery-1', 'battery', 'Ambil Baterai Cadangan', -0.6, 20),
+    pickup('battery-2', 'battery', 'Ambil Baterai Cadangan', -16, 8.5),
+    pickup('battery-3', 'battery', 'Ambil Baterai Cadangan', 7.8, -15),
     pickup('notes', 'keeper-notes', 'Ambil Catatan Penjaga', -31.4, -29.4, 0.78, true),
     pickup('rosary', 'old-rosary', 'Ambil Rosario Tua', -27, 3.4, 0.17, true),
     {
