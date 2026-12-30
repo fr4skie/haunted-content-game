@@ -25,6 +25,7 @@ export interface Place {
 /** Urutan ini adalah materialIndex pada geometry.groups. */
 export const SURFACES = [
   'plain', 'soil', 'stone', 'plaster', 'brick', 'tile', 'wood', 'iron', 'bark',
+  'grass', 'bamboo', 'leaf', // selalu tambahkan di akhir
 ] as const
 export type Surface = (typeof SURFACES)[number]
 
@@ -90,7 +91,7 @@ const RECIPES: Record<Exclude<Surface, 'plain'>, Recipe> = {
     },
   },
   stone: {
-    tile: 1.5, bump: 3, metal: 0,
+    tile: 2, bump: 3, metal: 0,
     paint: (u, v) => {
       const n = fbm(u, v, 6)
       const k = crack(u, v, 4)
@@ -99,7 +100,7 @@ const RECIPES: Record<Exclude<Surface, 'plain'>, Recipe> = {
     },
   },
   plaster: {
-    tile: 2.5, bump: 2, metal: 0,
+    tile: 2, bump: 2, metal: 0,
     paint: (u, v) => {
       const n = fbm(u, v, 7)
       const k = crack(u, v, 3)
@@ -122,18 +123,21 @@ const RECIPES: Record<Exclude<Surface, 'plain'>, Recipe> = {
     },
   },
   tile: {
-    // Tegel kolonial bermotif wajik
-    tile: 1.2, bump: 1.5, metal: 0,
+    // Tegel kolonial 20 x 20 cm: wajik terakota dan krem, nat tipis
+    tile: 0.8, bump: 1.5, metal: 0,
     paint: (u, v) => {
       const x = (u * 4) % 1
       const y = (v * 4) % 1
-      const grout = x < 0.025 || y < 0.025
       const n = fbm(u, v, 12)
-      const k = crack(u, v, 3)
-      if (grout) return gray(95 + n * 40, 0.15, 0.95)
+      if (x < 0.03 || y < 0.03) return gray(80 + n * 40, 0.1, 0.95)
+      const odd = (Math.floor(u * 4) + Math.floor(v * 4)) % 2 === 1
       const d = Math.abs(x - 0.5) + Math.abs(y - 0.5)
-      const base = d < 0.2 ? 130 : d < 0.34 ? 245 : 195
-      return gray(base + n * 30 - k * 80, 0.8 - k * 0.5, 0.35 + n * 0.4)
+      const corner = Math.min(x, 1 - x) + Math.min(y, 1 - y) < 0.24
+      const rgb = d < 0.14 ? [75, 80, 74]
+        : d < 0.34 ? (odd ? [176, 92, 66] : [118, 128, 108])
+        : corner ? [96, 70, 56] : [232, 218, 184]
+      const wear = n * 34 - crack(u, v, 3) * 60
+      return [rgb[0]! + wear, rgb[1]! + wear, rgb[2]! + wear, 0.8, 0.32 + n * 0.45]
     },
   },
   wood: {
@@ -157,12 +161,43 @@ const RECIPES: Record<Exclude<Surface, 'plain'>, Recipe> = {
     },
   },
   bark: {
-    tile: 0.9, bump: 4, metal: 0,
+    tile: 0.9, bump: 7, metal: 0,
     paint: (u, v) => {
-      const ridge = 1 - Math.abs(noise(u, v, 16, 3) - 0.5) * 2
+      const warp = (noise(u, v, 6) - 0.5) * 0.08
+      const ridge = 1 - Math.abs(noise((u + warp + 1) % 1, v, 14, 3) - 0.5) * 2
       const n = fbm(u, v, 24)
-      const h = (1 - ridge * ridge) * 0.7 + n * 0.3
-      return gray(130 + h * 110, h, 0.93)
+      const groove = step(0.82, 0.98, ridge)
+      const h = (1 - groove) * 0.7 + n * 0.3
+      return gray(110 + h * 145 - groove * 35, h, 0.93)
+    },
+  },
+  grass: {
+    tile: 2, bump: 3, metal: 0,
+    paint: (u, v) => {
+      const blade = Math.max(noise(u, v, 96, 24), noise(u, v, 24, 96))
+      const n = fbm(u, v, 8)
+      const c = 105 + blade * 130 + n * 45
+      return [c * 0.93, c, c * 0.8, blade * 0.7 + n * 0.3, 0.96]
+    },
+  },
+  bamboo: {
+    // Satu ruas tiap 45 cm
+    tile: 0.45, bump: 3, metal: 0,
+    paint: (u, v) => {
+      const streak = noise(u, v, 40, 2)
+      const node = 1 - step(0.02, 0.07, Math.abs(v - 0.5))
+      const scar = 1 - step(0.005, 0.02, Math.abs(v - 0.59))
+      const c = 190 + streak * 50 + node * 30 - scar * 120
+      return [c, c, c - 30, 0.4 + node * 0.6 - scar * 0.3, 0.55 + node * 0.3]
+    },
+  },
+  leaf: {
+    tile: 1, bump: 1, metal: 0,
+    paint: (u, v) => {
+      const mid = 1 - step(0.01, 0.04, Math.abs(u - 0.5))
+      const vein = 1 - step(0.05, 0.14, Math.abs(((v - Math.abs(u - 0.5) * 0.7 + 1) * 7) % 1 - 0.5))
+      const c = 185 + fbm(u, v, 8) * 55 + mid * 45 + vein * 18
+      return [c - 8, c, c - 22, 0.4 + mid * 0.5, 0.8]
     },
   },
 }
@@ -189,7 +224,7 @@ function bake({ tile, paint }: Recipe) {
     const texture = new CanvasTexture(canvas)
     texture.wrapS = texture.wrapT = RepeatWrapping
     texture.repeat.setScalar(1 / tile)
-    texture.anisotropy = 4
+    texture.anisotropy = 8
     return texture
   })
   map.colorSpace = SRGBColorSpace
@@ -348,7 +383,7 @@ export function merge(parts: BufferGeometry[]): BufferGeometry {
 
 export const box = (w: number, h: number, d: number) => new BoxGeometry(w, h, d)
 
-/** A tapered cylinder running between two points. */
+/** A tapered cylinder running between two points. Smooth normals, UV in metres. */
 export function limb(
   a: Vector3,
   b: Vector3,
@@ -360,11 +395,79 @@ export function limb(
   surface: Surface = 'plain',
 ): BufferGeometry {
   const dir = new Vector3().subVectors(b, a)
-  const geo = new CylinderGeometry(r2, r1, dir.length(), sides, 1)
-  const q = new Quaternion().setFromUnitVectors(UP, dir.clone().normalize())
-  const e = new Euler().setFromQuaternion(q)
-  const mid = new Vector3().addVectors(a, b).multiplyScalar(0.5)
-  return part(geo, hex, { p: mid.toArray(), r: [e.x, e.y, e.z] }, 0.1, rng, surface)
+  const length = dir.length()
+  const source = new CylinderGeometry(r2, r1, length, sides, 1)
+  const tile = surface === 'plain' ? 1 : RECIPES[surface].tile
+  // Jumlah ulangan keliling dibulatkan agar sambungan tekstur tidak terlihat.
+  const around = Math.max(1, Math.round((Math.PI * (r1 + r2)) / tile)) * tile
+  const uv = source.getAttribute('uv')
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * around, uv.getY(i) * length)
+  const geo = source.toNonIndexed()
+  source.dispose()
+  geo.applyQuaternion(new Quaternion().setFromUnitVectors(UP, dir.normalize()))
+  geo.translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2)
+  const count = geo.getAttribute('position').count
+  const colors = new Float32Array(count * 3)
+  // Satu warna per batang supaya tidak belang kotak-kotak.
+  color.set(hex).multiplyScalar(0.92 + rng() * 0.16)
+  for (let i = 0; i < count; i++) color.toArray(colors, i * 3)
+  geo.setAttribute('color', new BufferAttribute(colors, 3))
+  geo.clearGroups()
+  geo.addGroup(0, count, SURFACES.indexOf(surface))
+  return geo
+}
+
+/**
+ * Rimbun dari helai daun kecil di dalam elipsoid. Tiap helai digambar dua sisi
+ * dengan normal mengarah ke luar, sehingga pencahayaannya lembut.
+ */
+export function leaves(
+  centre: Vector3,
+  radius: [number, number, number],
+  count: number,
+  length: number,
+  width: number,
+  hex: number,
+  rng: Rng,
+): BufferGeometry {
+  const position: number[] = []
+  const normal: number[] = []
+  const uvs: number[] = []
+  const colors: number[] = []
+  const n = new Vector3()
+  const along = new Vector3()
+  const side = new Vector3()
+  const at = new Vector3()
+  for (let i = 0; i < count; i++) {
+    n.set(rng() - 0.5, rng() - 0.5, rng() - 0.5).normalize()
+    const reach = 0.55 + rng() * 0.45
+    at.set(n.x * radius[0], n.y * radius[1], n.z * radius[2]).multiplyScalar(reach).add(centre)
+    n.y += 0.6
+    n.normalize()
+    along.set(rng() - 0.5, rng() - 0.8, rng() - 0.5).cross(n).normalize()
+    side.crossVectors(n, along).multiplyScalar(width / 2)
+    along.multiplyScalar((length * (0.75 + rng() * 0.5)) / 2)
+    const base = at.clone().sub(along)
+    const tip = at.clone().add(along)
+    const left = at.clone().sub(side)
+    const right = at.clone().add(side)
+    color.set(hex).multiplyScalar(0.75 + rng() * 0.5)
+    const corners = [[base, 0.5, 0], [right, 1, 0.5], [tip, 0.5, 1], [left, 0, 0.5]] as const
+    for (const c of [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2]) {
+      const [p, u, v] = corners[c]!
+      position.push(p.x, p.y, p.z)
+      normal.push(n.x, n.y, n.z)
+      uvs.push(u, v)
+      colors.push(color.r, color.g, color.b)
+    }
+  }
+  const geo = new BufferGeometry()
+  geo.setAttribute('position', new BufferAttribute(new Float32Array(position), 3))
+  geo.setAttribute('normal', new BufferAttribute(new Float32Array(normal), 3))
+  geo.setAttribute('uv', new BufferAttribute(new Float32Array(uvs), 2))
+  geo.setAttribute('color', new BufferAttribute(new Float32Array(colors), 3))
+  geo.addGroup(0, position.length / 3, SURFACES.indexOf('leaf'))
+  return geo
 }
 
 /** Moves vertices by position-based noise; shared corners stay welded. */
@@ -401,9 +504,12 @@ export function zoneSurfaces(
   }
   const newPos = new Float32Array(count * 3)
   const norm = g.getAttribute('normal')
-  const uv = g.getAttribute('uv')
   const newNorm = norm ? new Float32Array(count * 3) : null
-  const newUv = uv ? new Float32Array(count * 2) : null
+  // UV diproyeksikan dari posisi (meter), jadi 1 ulangan = recipe.tile meter.
+  const newUv = new Float32Array(count * 2)
+  const a = new Vector3()
+  const b = new Vector3()
+  const c = new Vector3()
   let cursor = 0
   for (const [matIdx, indices] of [...buckets.entries()].sort((a, b) => a[0] - b[0])) {
     const start = cursor
@@ -416,16 +522,27 @@ export function zoneSurfaces(
         newNorm[cursor * 3 + 1] = norm.getY(v)
         newNorm[cursor * 3 + 2] = norm.getZ(v)
       }
-      if (newUv && uv) {
-        newUv[cursor * 2] = uv.getX(v)
-        newUv[cursor * 2 + 1] = uv.getY(v)
-      }
       cursor++
+    }
+    for (let i = 0; i < indices.length; i += 3) {
+      a.fromBufferAttribute(pos, indices[i]!)
+      b.fromBufferAttribute(pos, indices[i + 1]!).sub(a)
+      c.fromBufferAttribute(pos, indices[i + 2]!).sub(a)
+      b.cross(c)
+      const nx = Math.abs(b.x)
+      const ny = Math.abs(b.y)
+      const nz = Math.abs(b.z)
+      const [s, t] = ny >= nx && ny >= nz ? [0, 2] : nx >= nz ? [2, 1] : [0, 1]
+      for (let k = 0; k < 3; k++) {
+        const v = indices[i + k]!
+        newUv[(start + i + k) * 2] = pos.getComponent(v, s!)
+        newUv[(start + i + k) * 2 + 1] = pos.getComponent(v, t!)
+      }
     }
     g.addGroup(start, indices.length, matIdx)
   }
   g.setAttribute('position', new BufferAttribute(newPos, 3))
   if (newNorm) g.setAttribute('normal', new BufferAttribute(newNorm, 3))
-  if (newUv) g.setAttribute('uv', new BufferAttribute(newUv, 2))
+  g.setAttribute('uv', new BufferAttribute(newUv, 2))
   return g
 }

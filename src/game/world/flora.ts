@@ -1,6 +1,6 @@
-import { BufferAttribute, BufferGeometry, ConeGeometry, IcosahedronGeometry, Vector3 } from 'three'
+import { BufferAttribute, BufferGeometry, IcosahedronGeometry, Vector3 } from 'three'
 import type { Rng } from '../core/math'
-import { limb, merge, part, roughen } from './kit'
+import { leaves, limb, merge, part, roughen } from './kit'
 
 const BARK = 0x6e5f50
 const LEAF = 0x4f6b4c
@@ -10,17 +10,11 @@ export function frangipani(rng: Rng): BufferGeometry {
   const parts: BufferGeometry[] = []
   const grow = (from: Vector3, dir: Vector3, len: number, r: number, depth: number) => {
     const to = from.clone().addScaledVector(dir, len)
-    parts.push(limb(from, to, r, r * 0.72, BARK, rng, 5, 'bark'))
+    parts.push(limb(from, to, r, r * 0.72, BARK, rng, 10, 'bark'))
     if (depth === 0) {
-      parts.push(
-        part(
-          roughen(new IcosahedronGeometry(0.5 + rng() * 0.22, 0), 0.1),
-          LEAF,
-          { p: [to.x, to.y + 0.1, to.z], s: [1.25, 0.5, 1.25], r: [0, rng() * 3, 0] },
-          0.2,
-          rng,
-        ),
-      )
+      const crown = to.clone().setY(to.y + 0.15)
+      parts.push(leaves(crown, [0.75, 0.4, 0.75], 42, 0.42, 0.17, LEAF, rng))
+      parts.push(leaves(crown.setY(to.y + 0.4), [0.3, 0.15, 0.3], 8, 0.13, 0.11, 0xe8e0c0, rng))
       return
     }
     const forks = depth === 2 ? 3 : 2
@@ -38,29 +32,31 @@ export function frangipani(rng: Rng): BufferGeometry {
   return merge(parts)
 }
 
+/** Gumpalan gelap di dalam rimbun agar tajuk tidak tembus pandang. */
+function core(at: Vector3, radius: number, hex: number, rng: Rng, seed: number): BufferGeometry {
+  return part(
+    roughen(new IcosahedronGeometry(radius, 1), radius * 0.14, seed),
+    hex,
+    { p: [at.x, at.y, at.z], s: [1.15, 0.55, 1.15] },
+    0.12,
+    rng,
+    'leaf',
+  )
+}
+
 /** Dense silhouette tree for the ring outside the walls. */
 export function backdropTree(rng: Rng): BufferGeometry {
   const parts = [
-    limb(new Vector3(0, -0.5, 0), new Vector3(0.2, 5, 0), 0.4, 0.24, 0x4b4238, rng, 5, 'bark'),
+    limb(new Vector3(0, -0.5, 0), new Vector3(0.2, 5, 0), 0.4, 0.24, 0x4b4238, rng, 9, 'bark'),
   ]
   for (let i = 0; i < 4; i++) {
-    parts.push(
-      part(
-        roughen(new IcosahedronGeometry(2 + rng() * 0.8, 0), 0.25, i),
-        0x37503f,
-        {
-          p: [rng() * 3 - 1.5, 5 + i * 0.9, rng() * 3 - 1.5],
-          s: [1.1, 0.75, 1.1],
-        },
-        0.18,
-        rng,
-      ),
-    )
+    const at = new Vector3(rng() * 3 - 1.5, 5 + i * 0.9, rng() * 3 - 1.5)
+    parts.push(core(at, 1.6, 0x2a3e2f, rng, i))
+    parts.push(leaves(at, [2.6, 1.7, 2.6], 60, 1.2, 0.6, 0x37503f, rng))
   }
   return merge(parts)
 }
 
-/** The old banyan that marks the encounter clearing. */
 export function banyan(rng: Rng): BufferGeometry {
   const parts: BufferGeometry[] = []
   for (let i = 0; i < 7; i++) {
@@ -73,26 +69,20 @@ export function banyan(rng: Rng): BufferGeometry {
         0.5,
         0x5d5145,
         rng,
-        6,
+        12,
         'bark',
       ),
     )
   }
-  parts.push(limb(new Vector3(0, -0.4, 0), new Vector3(0, 6, 0), 1.5, 0.9, 0x5d5145, rng, 7, 'bark'))
+  parts.push(limb(new Vector3(0, -0.4, 0), new Vector3(0, 6, 0), 1.5, 0.9, 0x5d5145, rng, 18, 'bark'))
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2 + rng() * 0.4
     const reach = 4.2 + rng() * 2.6
     const end = new Vector3(Math.cos(a) * reach, 7 + rng() * 2, Math.sin(a) * reach)
-    parts.push(limb(new Vector3(0, 5, 0), end, 0.55, 0.2, 0x5d5145, rng, 5, 'bark'))
-    parts.push(
-      part(
-        roughen(new IcosahedronGeometry(2.5 + rng(), 1), 0.3, i),
-        0x3d5a45,
-        { p: [end.x, end.y + 0.8, end.z], s: [1.25, 0.55, 1.25] },
-        0.2,
-        rng,
-      ),
-    )
+    parts.push(limb(new Vector3(0, 5, 0), end, 0.55, 0.2, 0x5d5145, rng, 10, 'bark'))
+    const crown = end.clone().setY(end.y + 0.8)
+    parts.push(core(crown, 1.7, 0x2c4434, rng, i))
+    parts.push(leaves(crown, [3.3, 1.5, 3.3], 200, 0.7, 0.34, 0x3d5a45, rng))
     for (let k = 0; k < 4; k++) {
       const t = 0.4 + rng() * 0.6
       const top = new Vector3(end.x * t, 5 + (end.y - 5) * t, end.z * t)
@@ -105,21 +95,15 @@ export function banyan(rng: Rng): BufferGeometry {
           0.02,
           0x6b6152,
           rng,
-          3,
+          6,
           'bark',
         ),
       )
     }
   }
-  parts.push(
-    part(
-      roughen(new IcosahedronGeometry(3.6, 1), 0.35, 20),
-      0x35503e,
-      { p: [0, 9.6, 0], s: [1.3, 0.6, 1.3] },
-      0.2,
-      rng,
-    ),
-  )
+  const top = new Vector3(0, 9.6, 0)
+  parts.push(core(top, 2.6, 0x283e30, rng, 20))
+  parts.push(leaves(top, [4.6, 2.2, 4.6], 320, 0.8, 0.38, 0x35503e, rng))
   return merge(parts)
 }
 
@@ -130,18 +114,10 @@ export function bamboo(rng: Rng): BufferGeometry {
     const r = rng() * 0.9
     const foot = new Vector3(Math.cos(a) * r, -0.2, Math.sin(a) * r)
     const top = new Vector3(foot.x * 2.3, 4.5 + rng() * 2.2, foot.z * 2.3)
-    parts.push(limb(foot, top, 0.07, 0.04, 0x7f8a55, rng, 4))
-    for (let k = 0; k < 2; k++) {
-      const at = foot.clone().lerp(top, 0.6 + k * 0.3)
-      parts.push(
-        part(
-          new ConeGeometry(0.5, 1.3, 4),
-          0x5a7148,
-          { p: [at.x, at.y, at.z], r: [2.2 + rng(), rng() * 6, 0], s: [1, 1, 0.35] },
-          0.2,
-          rng,
-        ),
-      )
+    parts.push(limb(foot, top, 0.075, 0.045, 0x8a9a55, rng, 9, 'bamboo'))
+    for (let k = 0; k < 3; k++) {
+      const at = foot.clone().lerp(top, 0.55 + k * 0.22)
+      parts.push(leaves(at, [0.55, 0.35, 0.55], 16, 0.46, 0.09, 0x657f48, rng))
     }
   }
   return merge(parts)

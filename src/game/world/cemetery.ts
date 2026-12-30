@@ -314,7 +314,7 @@ export function buildCemetery(): World {
       scale: 0.9 + rng() * 0.6,
     })
   }
-  group.add(instances(backdropTree(rng), surfaces, ring))
+  group.add(instances(backdropTree(rng), surfaces, ring, false))
 
   const tufts: Placement[] = []
   for (let i = 0; i < 1100; i++) {
@@ -405,27 +405,29 @@ function buildGround(material: Material[], rng: Rng) {
   const plane = new PlaneGeometry(140, 140, 112, 112).rotateX(-Math.PI / 2)
   const pos = plane.getAttribute('position')
   for (let i = 0; i < pos.count; i++) pos.setY(i, height(pos.getX(i), pos.getZ(i)))
+  // Normal dihitung selagi masih terindeks agar tanah mulus, bukan per segitiga.
+  plane.computeVertexNormals()
   const geo = plane.toNonIndexed()
   plane.dispose()
-  geo.deleteAttribute('uv')
-  geo.computeVertexNormals()
   const p = geo.getAttribute('position')
   const colors = new Float32Array(p.count * 3)
-  const soil = new Color(0x8a7358)
-  const grass = new Color(0x5f7350)
-  const dry = new Color(0x77765a)
+  const soil = new Color(0x9c8264)
+  const grass = new Color(0x718a5c)
+  const dry = new Color(0x8c8a68)
   const c = new Color()
-  for (let i = 0; i < p.count; i += 3) {
-    const x = (p.getX(i) + p.getX(i + 1) + p.getX(i + 2)) / 3
-    const z = (p.getZ(i) + p.getZ(i + 1) + p.getZ(i + 2)) / 3
+  for (let i = 0; i < p.count; i++) {
+    // Tetap ambil satu angka acak per segitiga agar tata letak level tidak bergeser.
+    if (i % 3 === 0) rng()
+    const x = p.getX(i)
+    const z = p.getZ(i)
     const patch = clamp(0.5 + 0.5 * Math.sin(x * 0.31 + Math.sin(z * 0.23) * 2))
     c.copy(grass).lerp(dry, patch * 0.7)
     c.lerp(soil, clamp(1.6 - pathDistance(x, z) / 1.25))
-    c.multiplyScalar(0.88 + rng() * 0.24)
-    for (let v = 0; v < 3; v++) c.toArray(colors, (i + v) * 3)
+    c.multiplyScalar(0.94 + 0.08 * Math.sin(x * 0.9 + z * 0.4) * Math.sin(z * 0.7))
+    c.toArray(colors, i * 3)
   }
   geo.setAttribute('color', new BufferAttribute(colors, 3))
-  const textured = zoneSurfaces(geo, (x, _y, z) => (pathDistance(x, z) < 1.4 ? 'stone' : 'soil'))
+  const textured = zoneSurfaces(geo, (x, _y, z) => (pathDistance(x, z) < 1.4 ? 'soil' : 'grass'))
   const mesh = new Mesh(textured, material)
   mesh.receiveShadow = true
   return mesh

@@ -68,12 +68,12 @@ export function buildTrunyan(): World {
     const x = pos.getX(i)
     const z = pos.getZ(i)
     pos.setY(i, height(x, z))
-    colors.set(pathDistance(x, z) < 1.4 ? [0.2, 0.15, 0.1] : [0.07, 0.13, 0.08], i * 3)
+    colors.set(pathDistance(x, z) < 1.4 ? [0.27, 0.2, 0.13] : [0.13, 0.22, 0.11], i * 3)
   }
   ground.setAttribute('color', new BufferAttribute(colors, 3))
   ground.computeVertexNormals()
   const floor = new Mesh(
-    zoneSurfaces(ground, (x, _y, z) => (pathDistance(x, z) < 1.4 ? 'stone' : 'soil')),
+    zoneSurfaces(ground, (x, _y, z) => (pathDistance(x, z) < 1.4 ? 'soil' : 'grass')),
     surfaces,
   )
   floor.receiveShadow = true

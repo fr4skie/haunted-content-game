@@ -1,5 +1,5 @@
 import {
-  BufferAttribute, type BufferGeometry, Color, CylinderGeometry, DoubleSide, Group,
+  BufferAttribute, type BufferGeometry, Color, CylinderGeometry, Group,
   IcosahedronGeometry, Mesh, MeshBasicMaterial, MeshLambertMaterial, PlaneGeometry,
   PointLight, TorusGeometry,
 } from 'three'
@@ -209,13 +209,9 @@ export function buildLawangSewu(): World {
   const tint = new Color()
   for (let i = 0; i < pos.count; i += 6) {
     let x = 0
-    let z = 0
-    for (let v = 0; v < 6; v++) {
-      x += pos.getX(i + v) / 6
-      z += pos.getZ(i + v) / 6
-    }
-    const even = (Math.floor(x) + Math.floor(z)) % 2 === 0
-    tint.set(x < -26.5 ? 0x3b4239 : even ? 0x8d8064 : 0x4d3a32).multiplyScalar(0.75 + rng() * 0.4)
+    for (let v = 0; v < 6; v++) x += pos.getX(i + v) / 6
+    // Warna rata. Motif ubin berasal dari tekstur, bukan kotak 1 meter.
+    tint.set(x < -26.5 ? 0x4a5443 : 0xb4a88e).multiplyScalar(0.96 + rng() * 0.08)
     for (let v = 0; v < 6; v++) tint.toArray(colors, (i + v) * 3)
   }
   ground.setAttribute('color', new BufferAttribute(colors, 3))
@@ -410,17 +406,41 @@ export function buildLawangSewu(): World {
   group.add(chandelier, exitLight)
 
   // Ceilings, as [x1, x2, z1, z2, y]. West of x -26.5 stays open: that is the way out.
-  const roofMat = new MeshLambertMaterial({ color: 0x3a3028, side: DoubleSide })
+  // `fixed` = rng tetap, supaya detail tambahan tidak menggeser angka acak level.
+  const fixed = () => 0.5
   const slabs = [
-    [-26.5, 34, -21, 39, ROOF],
-    [-32, 34, -34, -21, ROOF],
-    [14, 34, -30, -6, 0.6], // Low basement ceiling.
+    [-26.5, 34, -21, 39, ROOF, 0x8f8672, 'plaster'],
+    [-32, 34, -34, -21, ROOF, 0x8f8672, 'plaster'],
+    [14, 34, -30, -6, 0.6, 0x6a645a, 'stone'], // Low basement ceiling.
   ] as const
-  for (const [x1, x2, z1, z2, y] of slabs) {
-    const slab = new Mesh(new PlaneGeometry(x2 - x1, z2 - z1).rotateX(Math.PI / 2), roofMat)
-    slab.position.set((x1 + x2) / 2, y, (z1 + z2) / 2)
-    group.add(slab)
+  for (const [x1, x2, z1, z2, y, hex, surface] of slabs) {
+    const plane = new PlaneGeometry(x2 - x1, z2 - z1).rotateX(Math.PI / 2)
+    const p: Vec = [(x1 + x2) / 2, y, (z1 + z2) / 2]
+    add(merge([basePart(plane, hex, { p }, 0, fixed, surface)]), false)
   }
+
+  // Kasau kayu rapat di antara balok utama, plus lis papan memanjang.
+  const trim: BufferGeometry[] = []
+  for (let z = -33.5; z < 39; z += 0.9) {
+    const x1 = z < -21 ? -32 : -26.5
+    trim.push(block(fixed, WOOD, [34 - x1, 0.1, 0.12], [(x1 + 34) / 2, ROOF - 0.05, z]))
+  }
+  for (let x = -24; x < 34; x += 2.6)
+    trim.push(block(fixed, 0x3f2c1e, [0.08, 0.05, 73], [x, ROOF - 0.12, 2.5]))
+
+  // Lis atap bertingkat di puncak setiap dinding.
+  const edges = [
+    ...WALLS.filter((w) => w[4] === 0).map(([x1, z1, x2, z2]) => [x1, z1, x2, z2] as const),
+    ...SHELL.map(([x1, z1, x2, z2]) => [x1, z1, x2, z2] as const),
+  ]
+  for (const [x1, z1, x2, z2] of edges) {
+    const w = Math.abs(x2 - x1) + 0.6
+    const d = Math.abs(z2 - z1) + 0.6
+    for (const [drop, high, out] of [[0.52, 0.07, 0.1], [0.42, 0.13, 0.22], [0.31, 0.09, 0.4]] as const)
+      trim.push(block(fixed, TRIM, [w + out, high, d + out], [(x1 + x2) / 2, ROOF - drop, (z1 + z2) / 2]))
+  }
+  add(merge(trim), false)
+
   // Roof beams: crosswise timber every 3.6 m, carried by concrete girders.
   const beams: BufferGeometry[] = []
   for (let z = -32; z < 39; z += 3.6) {
