@@ -1,20 +1,12 @@
 import {
-  type BufferGeometry,
-  ConeGeometry,
-  CylinderGeometry,
-  Group,
-  IcosahedronGeometry,
-  LatheGeometry,
-  Mesh,
-  MeshBasicMaterial,
-  MeshLambertMaterial,
-  SphereGeometry,
-  TorusGeometry,
-  Vector2,
+  AdditiveBlending, BufferAttribute, BufferGeometry, CatmullRomCurve3, Color, ConeGeometry,
+  CylinderGeometry, DataTexture, Float32BufferAttribute, Group, IcosahedronGeometry, LatheGeometry,
+  Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, PointsMaterial, SphereGeometry,
+  TorusGeometry, TubeGeometry, Vector2, Vector3,
 } from 'three'
 import type { GhostId } from '../config/ghosts'
 import { createRng, type Rng } from '../core/math'
-import { box, merge, part, roughen } from '../world/kit'
+import { box, merge, part } from '../world/kit'
 
 export interface GhostModel {
   root: Group
@@ -23,269 +15,347 @@ export interface GhostModel {
   setOpacity(value: number): void
 }
 
-const lathe = (profile: [number, number][], sides: number) =>
-  new LatheGeometry(
-    profile.map(([r, y]) => new Vector2(r, y)),
-    sides,
-  )
+type V3 = [number, number, number]
+type Add = (name: string, geo: BufferGeometry, y?: number, x?: number, z?: number) => Mesh
+type Eyes = (parent: Mesh, y: number, z: number, dx: number, color: number, r?: number) => void
+type Builder = (add: Add, rng: Rng, eyes: Eyes) => void
+
+/** Soft round sprite for the mist, generated once. */
+const mistMap = (() => {
+  const n = 32
+  const data = new Uint8Array(n * n * 4)
+  for (let i = 0; i < n * n; i++) {
+    const d = Math.hypot((i % n) - 15.5, Math.floor(i / n) - 15.5) / 15.5
+    data.set([255, 255, 255, Math.round(255 * Math.max(0, 1 - d) ** 2)], i * 4)
+  }
+  const tex = new DataTexture(data, n, n)
+  tex.needsUpdate = true
+  return tex
+})()
+
+/** Cloth with vertical folds and a torn hem. The lathe seam faces backwards. */
+function drape(profile: [number, number][], folds = 9, depth = 0.13) {
+  const geo = new LatheGeometry(profile.map(([r, y]) => new Vector2(r, y)), 40, Math.PI)
+  const pos = geo.getAttribute('position')
+  const low = profile[0]![1]
+  const high = profile[profile.length - 1]![1]
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i)
+    const y = pos.getY(i)
+    const z = pos.getZ(i)
+    const a = Math.atan2(x, z)
+    const t = 1 - (y - low) / (high - low)
+    const k = 1 + depth * t * (Math.sin(a * folds + y * 2) + 0.4 * Math.sin(a * folds * 2 - y * 5))
+    const tear = i % profile.length === 0 ? Math.abs(Math.sin(a * 7) * Math.sin(a * 3)) * 0.14 : 0
+    pos.setXYZ(i, x * k, y + tear, z * k)
+  }
+  geo.computeVertexNormals()
+  return geo
+}
+
+const tube = (points: V3[], radius: number, segments = 8) =>
+  new TubeGeometry(new CatmullRomCurve3(points.map((p) => new Vector3(...p))), segments, radius, 4)
+
+/** Hanging strands around the sides and back of a head, face left open. */
+function hair(rng: Rng, color: number, count: number, length: number, y: number) {
+  const out: BufferGeometry[] = []
+  for (let i = 0; i < count; i++) {
+    const a = 0.6 + (i / (count - 1)) * (Math.PI * 2 - 1.2)
+    const s = Math.sin(a)
+    const c = Math.cos(a)
+    const len = length * (0.7 + rng() * 0.5)
+    out.push(part(tube([
+      [s * 0.04, y + 0.17, c * 0.04],
+      [s * 0.16, y + 0.06, c * 0.14],
+      [s * (0.18 + rng() * 0.08), y - len * 0.5, c * 0.17],
+      [s * (0.13 + rng() * 0.15), y - len, c * 0.15 + (rng() - 0.5) * 0.12],
+    ], 0.008 + rng() * 0.008), color, {}, 0.25, rng))
+  }
+  return out
+}
+
+/** Upper arm, forearm and four long fingers, hanging from the shoulder pivot. */
+function arm(rng: Rng, sleeve: number, skin: number, len: number, thick: number) {
+  return merge([
+    part(drape([[thick * 1.5, -len], [thick, -len * 0.55], [thick * 0.8, 0.02]], 5, 0.18), sleeve, {}, 0.12, rng),
+    part(tube([[0, -len * 0.7, 0], [0, -len - 0.08, 0.02]], thick * 0.35), skin, {}, 0.08, rng),
+    ...[-1.5, -0.5, 0.5, 1.5].map((f) =>
+      part(tube([
+        [f * 0.014, -len - 0.07, 0.02],
+        [f * 0.028, -len - 0.18, 0.035],
+        [f * 0.032, -len - 0.26, 0.09],
+      ], 0.008), skin, {}, 0.06, rng),
+    ),
+  ])
+}
+
+const face = (rng: Rng, color: number, y: number, z = 0.01) => [
+  part(new IcosahedronGeometry(0.14, 2), color, { p: [0, y, z], s: [0.85, 1.15, 0.9] }, 0.05, rng),
+  ...[-0.047, 0.047].map((x) =>
+    part(new SphereGeometry(0.032, 8, 6), 0x050303, { p: [x, y + 0.025, z + 0.11], s: [1, 0.8, 0.5] }, 0, rng),
+  ),
+  part(new SphereGeometry(0.035, 8, 6), 0x120505, { p: [0, y - 0.075, z + 0.1], s: [1, 1.3, 0.4] }, 0, rng),
+]
+
+const shroud = (soil: number): Builder => (add, rng, eyes) => {
+  const CLOTH = 0xb9b29a
+  const body = add('body', merge([
+    part(drape([[0.03, 0.02], [0.17, 0.08], [0.15, 0.22], [0.23, 0.55], [0.28, 1], [0.3, 1.3],
+      [0.2, 1.47], [0.19, 1.62], [0.16, 1.76], [0.06, 1.85]], 7, 0.07), CLOTH, {}, 0.22, rng),
+    part(drape([[0.13, 1.84], [0.04, 1.9], [0.02, 1.95], [0.09, 2.04]], 6, 0.3), CLOTH, {}, 0.18, rng),
+    ...([[1.85, 0.065], [1.47, 0.215], [0.95, 0.29], [0.2, 0.17]] as const).map(([y, r]) =>
+      part(new TorusGeometry(r, 0.022, 6, 20), 0x756b52, { p: [0, y, 0], r: [Math.PI / 2, 0, 0] }, 0.15, rng),
+    ),
+    ...face(rng, 0x8f937e, 1.63, 0.08),
+    part(new SphereGeometry(0.11, 8, 6), soil, { p: [0.04, 0.5, 0.18], s: [1, 1.6, 0.35] }, 0.3, rng),
+    part(new SphereGeometry(0.08, 8, 6), soil, { p: [-0.1, 1.15, 0.24], s: [0.8, 1.4, 0.3] }, 0.3, rng),
+  ]))
+  eyes(body, 1.655, 0.21, 0.047, 0xc4d67a)
+}
+
+const shade: Builder = (add, rng, eyes) => {
+  const body = add('body', merge([
+    part(drape([[0.3, 0.05], [0.14, 0.6], [0.17, 1.2], [0.26, 1.72], [0.07, 1.98]], 7, 0.3), 0x030506, {}, 0, rng),
+    part(new IcosahedronGeometry(0.13, 2), 0x030506, { p: [0, 2.13, 0], s: [0.82, 1.3, 0.85] }, 0, rng),
+    ...[-1, 1].map((s) =>
+      part(tube([[s * 0.2, 1.75, 0], [s * 0.36, 1.25, 0.02], [s * 0.3, 0.75, 0.05], [s * 0.34, 0.4, 0.12]], 0.035, 12), 0x030506, {}, 0, rng),
+    ),
+  ]))
+  eyes(body, 2.15, 0.112, 0.04, 0xd8e4e0, 0.011)
+}
+
+const wisp = (color: number): Builder => (add, rng, eyes) => {
+  const body = add('body', merge([
+    ...[0, 1, 2, 3, 4].map((i) =>
+      part(tube([0, 1, 2, 3, 4, 5, 6].map((j): V3 => {
+        const a = j * 0.9 + i * 1.26
+        const r = 0.34 - j * 0.035
+        return [Math.sin(a) * r, 0.25 + j * 0.22 + i * 0.04, Math.cos(a) * r]
+      }), 0.014, 24), color, {}, 0.15, rng),
+    ),
+    part(drape([[0.22, 0.7], [0.13, 1.2], [0.11, 1.45], [0.02, 1.68]], 6, 0.4), color, {}, 0.2, rng),
+  ]))
+  eyes(body, 1.45, 0.13, 0.045, 0x8fe8d8, 0.012)
+}
+
+const BUILDERS: Record<GhostId, Builder> = {
+  pastor(add, rng, eyes) {
+    const ROBE = 0x2b2e30
+    const body = add('body', merge([
+      part(drape([[0.52, 0.02], [0.4, 0.35], [0.29, 0.85], [0.26, 1.05], [0.31, 1.35], [0.24, 1.5], [0.11, 1.57]], 11), ROBE, {}, 0.18, rng),
+      part(drape([[0.45, 1.12], [0.36, 1.38], [0.15, 1.56]], 8, 0.09), 0x1d2022, {}, 0.12, rng),
+      part(new CylinderGeometry(0.285, 0.295, 0.11, 20), 0x17191a, { p: [0, 1.02, 0] }, 0.05, rng),
+      part(new CylinderGeometry(0.115, 0.125, 0.09, 16, 1, true), 0xc9c4b0, { p: [0, 1.6, 0] }, 0.1, rng),
+      // Torn neck stump.
+      part(new SphereGeometry(0.1, 12, 6), 0x2a0606, { p: [0, 1.6, 0], s: [1, 0.35, 1] }, 0.3, rng),
+      part(tube([[0.02, 1.6, 0], [0.04, 1.7, 0.01], [0, 1.74, 0.03]], 0.018), 0x8d8a78, {}, 0.1, rng),
+      ...Array.from({ length: 19 }, (_, i) => {
+        const a = Math.PI * (0.08 + (i / 18) * 0.84)
+        return part(new SphereGeometry(0.02, 8, 6), 0x9c7046, { p: [Math.cos(a) * 0.17, 1.42 - Math.sin(a) * 0.38, 0.3] }, 0.1, rng)
+      }),
+      part(box(0.045, 0.26, 0.03), 0xb0935a, { p: [0, 0.94, 0.34] }, 0.05, rng),
+      part(box(0.15, 0.045, 0.03), 0xb0935a, { p: [0, 0.99, 0.34] }, 0.05, rng),
+    ]))
+    eyes(body, 1.64, 0.07, 0.035, 0x9c1c10, 0.012)
+    for (const s of [-1, 1]) add(s < 0 ? 'armL' : 'armR', arm(rng, ROBE, 0xa9aa98, 0.72, 0.085), 1.43, s * 0.34)
+  },
+
+  kuntilanak(add, rng, eyes) {
+    const CLOTH = 0xd5d4c6
+    add('body', merge([
+      part(drape([[0.5, 0], [0.37, 0.4], [0.24, 0.95], [0.19, 1.12], [0.24, 1.36], [0.08, 1.5]], 10, 0.18), CLOTH, {}, 0.16, rng),
+      part(new CylinderGeometry(0.05, 0.06, 0.14, 10), 0xbfc2b2, { p: [0, 1.53, 0] }, 0.05, rng),
+    ]))
+    const head = add('head', merge([
+      ...face(rng, 0xd9dccb, 0.1),
+      part(new SphereGeometry(0.165, 16, 8, 0, Math.PI * 2, 0, 1.3), 0x12100f, { p: [0, 0.13, -0.025] }, 0.3, rng),
+      ...hair(rng, 0x12100f, 44, 1.05, 0.11),
+    ]), 1.58)
+    eyes(head, 0.125, 0.142, 0.047, 0xff3b26, 0.01)
+    for (const s of [-1, 1]) add(s < 0 ? 'armL' : 'armR', arm(rng, CLOTH, 0xc4c8b6, 0.6, 0.065), 1.36, s * 0.24)
+  },
+
+  pocong: shroud(0x6d5f49),
+  'pocong-lawang': shroud(0x4a2a20),
+  shadow: shade,
+  corridor: shade,
+
+  /** Genderuwo: hunched, broad and hairy. */
+  stalker(add, rng, eyes) {
+    const FUR = 0x0b0807
+    const body = add('body', merge([
+      part(new IcosahedronGeometry(0.4, 2), FUR, { p: [0, 1.4, 0], s: [1.15, 1.05, 0.8] }, 0.3, rng),
+      part(drape([[0.3, 0.7], [0.27, 1], [0.36, 1.3]], 12, 0.2), FUR, {}, 0.3, rng),
+      part(new IcosahedronGeometry(0.19, 2), FUR, { p: [0, 1.8, 0.18], s: [1, 0.95, 1] }, 0.2, rng),
+      ...[-1, 1].flatMap((s) => [
+        part(tube([[s * 0.18, 0.9, 0], [s * 0.26, 0.5, 0.1], [s * 0.22, 0.04, 0]], 0.12), FUR, {}, 0.2, rng),
+        part(tube([[s * 0.4, 1.6, 0], [s * 0.66, 1.15, 0.08], [s * 0.56, 0.62, 0.22]], 0.1, 12), FUR, {}, 0.2, rng),
+        ...[-1, 0, 1].map((f) =>
+          part(new ConeGeometry(0.022, 0.2, 5), 0x1c1512, { p: [s * 0.56 + f * 0.05, 0.52, 0.25], r: [Math.PI, 0, 0] }, 0, rng),
+        ),
+        part(new ConeGeometry(0.018, 0.08, 5), 0x8a8068, { p: [s * 0.05, 1.71, 0.37] }, 0, rng),
+      ]),
+      ...Array.from({ length: 70 }, () => {
+        const a = rng() * Math.PI * 2
+        return part(new ConeGeometry(0.03, 0.16 + rng() * 0.16, 4), FUR, {
+          p: [Math.sin(a) * 0.45, 1.05 + rng() * 0.65, Math.cos(a) * 0.31],
+          r: [Math.PI + Math.cos(a) * 0.3, 0, -Math.sin(a) * 0.3],
+        }, 0.3, rng)
+      }),
+    ]))
+    eyes(body, 1.83, 0.37, 0.065, 0xff2a12, 0.018)
+  },
+
+  leluhur(add, rng, eyes) {
+    const CLOTH = 0x241f1c
+    const body = add('body', merge([
+      part(drape([[0.5, 0.02], [0.36, 0.6], [0.28, 1.15], [0.36, 1.55], [0.1, 1.75]], 10), CLOTH, {}, 0.18, rng),
+      part(new CylinderGeometry(0.3, 0.31, 0.14, 24), 0x6b4a22, { p: [0, 1.1, 0] }, 0.12, rng),
+      part(tube([[-0.28, 1.62, 0.12], [0, 1.4, 0.37], [0.22, 1.1, 0.32], [0.28, 0.7, 0.34]], 0.04, 16), 0x5c4a2e, {}, 0.15, rng),
+      ...face(rng, 0xbdb9a6, 1.9, 0.02),
+      part(new CylinderGeometry(0.13, 0.16, 0.1, 16), 0x3a2616, { p: [0, 2.05, 0] }, 0.2, rng),
+      // Long white beard.
+      ...[-3, -2, -1, 0, 1, 2, 3].map((i) =>
+        part(tube([[i * 0.022, 1.8, 0.13], [i * 0.035, 1.6, 0.2], [i * 0.02, 1.34 + Math.abs(i) * 0.04, 0.36]], 0.009), 0xc8c6bb, {}, 0.1, rng),
+      ),
+    ]))
+    eyes(body, 1.925, 0.15, 0.047, 0xe8f4d8)
+    for (const s of [-1, 1]) add(s < 0 ? 'armL' : 'armR', arm(rng, CLOTH, 0xbdb9a6, 0.8, 0.09), 1.6, s * 0.38)
+  },
+
+  lost(add, rng, eyes) {
+    const body = add('body', merge([
+      part(drape([[0.36, 0.1], [0.24, 0.7], [0.2, 1.05], [0.23, 1.35], [0.08, 1.5]], 8, 0.22), 0xdfe3d8, {}, 0.1, rng),
+      ...face(rng, 0xcfd8cc, 1.63, 0),
+      ...hair(rng, 0x6f776f, 18, 0.45, 1.64),
+    ]))
+    eyes(body, 1.655, 0.13, 0.047, 0x9fd8ff)
+  },
+
+  noni(add, rng, eyes) {
+    const GOWN = 0xe4e3da
+    const SKIN = 0xd5d8cc
+    const body = add('body', merge([
+      part(drape([[0.66, 0.02], [0.48, 0.35], [0.24, 0.9], [0.16, 1.05], [0.24, 1.36], [0.09, 1.52]], 13), GOWN, {}, 0.12, rng),
+      part(drape([[0.56, 0.3], [0.36, 0.7], [0.18, 1.04]], 9, 0.12), 0xc9c8bd, {}, 0.12, rng),
+      part(new TorusGeometry(0.175, 0.03, 6, 24), 0x55202a, { p: [0, 1.06, 0], r: [Math.PI / 2, 0, 0] }, 0.08, rng),
+      ...face(rng, SKIN, 1.68),
+      part(new SphereGeometry(0.16, 16, 8, 0, Math.PI * 2, 0, 1.3), 0x5a4326, { p: [0, 1.72, -0.02] }, 0.2, rng),
+      part(new IcosahedronGeometry(0.09, 2), 0x5a4326, { p: [0, 1.76, -0.17] }, 0.25, rng),
+      ...hair(rng, 0x5a4326, 16, 0.55, 1.68),
+    ]))
+    eyes(body, 1.705, 0.14, 0.047, 0xff6a3a, 0.01)
+    for (const s of [-1, 1]) add(s < 0 ? 'armL' : 'armR', arm(rng, GOWN, SKIN, 0.62, 0.06), 1.4, s * 0.26)
+  },
+
+  whisper: wisp(0x9fbfb8),
+  echo: wisp(0xaab4d0),
+}
 
 /** Faces +Z, feet at y = 0. */
 export function buildGhost(id: GhostId): GhostModel {
   const rng = createRng(id.length * 977 + id.charCodeAt(0))
   const dark = id === 'shadow' || id === 'stalker' || id === 'corridor'
+  const faint = id === 'whisper' || id === 'echo'
   const peak = { shadow: 0.9, stalker: 0.9, corridor: 0.9, lost: 0.6, whisper: 0.14, echo: 0.1, noni: 0.92 } as Partial<Record<GhostId, number>>
-  const material =
-    dark
-      ? new MeshBasicMaterial({ color: 0x020505, transparent: true, opacity: 0 })
-      : new MeshLambertMaterial({
-          vertexColors: true,
-          transparent: true,
-          opacity: 0,
-          // A faint self-light keeps silhouettes readable in deep fog.
-          emissive: id === 'pastor' ? 0x0c1412 : 0x2a3431,
-        })
+  const time = { value: 0 }
+  const material = new MeshStandardMaterial({
+    vertexColors: true,
+    roughness: dark ? 1 : 0.88,
+    metalness: 0,
+    transparent: true,
+    opacity: 0,
+    depthWrite: !faint,
+    emissive: dark ? 0x000000 : id === 'pastor' ? 0x070c0b : 0x151c1a,
+  })
+  const rim = new Color(dark ? 0x10201d : 0x49645e)
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = time
+    shader.uniforms.uRim = { value: rim }
+    shader.vertexShader = 'uniform float uTime;\nattribute float sway;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      transformed.x += sin(uTime * 1.7 + position.y * 6.0 + position.z * 9.0) * sway * 0.04;
+      transformed.z += cos(uTime * 1.3 + position.y * 5.0 + position.x * 8.0) * sway * 0.04;`,
+    )
+    shader.fragmentShader = 'uniform vec3 uRim;\n' + shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      `#include <emissivemap_fragment>
+      totalEmissiveRadiance += uRim * pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 3.0);`,
+    )
+  }
+
   const root = new Group()
   const parts: Record<string, Mesh> = {}
-  const add = (name: string, geo: BufferGeometry, y = 0, x = 0, z = 0) => {
+  const add: Add = (name, geo, y = 0, x = 0, z = 0) => {
+    const pos = geo.getAttribute('position')
+    const sway = new Float32Array(pos.count)
+    const anchor = name === 'body' ? 1 : 0
+    for (let i = 0; i < pos.count; i++) {
+      sway[i] = faint ? 0.8 : Math.min(1, Math.max(0, anchor - pos.getY(i)))
+    }
+    geo.setAttribute('sway', new BufferAttribute(sway, 1))
     const mesh = new Mesh(geo, material)
     mesh.position.set(x, y, z)
-    mesh.castShadow = !dark && id !== 'whisper' && id !== 'echo'
+    mesh.castShadow = !dark && !faint
     root.add(mesh)
     parts[name] = mesh
     return mesh
   }
-  BUILDERS[id](add, rng)
+
+  const glows: { mat: MeshBasicMaterial; base: Color }[] = []
+  const eyes: Eyes = (parent, y, z, dx, color, r = 0.013) => {
+    const mat = new MeshBasicMaterial({ color, transparent: true, opacity: 0, toneMapped: false })
+    glows.push({ mat, base: new Color(color) })
+    for (const s of [-1, 1]) {
+      const eye = new Mesh(new SphereGeometry(r, 8, 6), mat)
+      eye.position.set(s * dx, y, z)
+      parent.add(eye)
+    }
+  }
+  BUILDERS[id](add, rng, eyes)
+
+  const cloud: number[] = []
+  for (let i = 0; i < 26; i++) {
+    const a = rng() * Math.PI * 2
+    const r = 0.2 + rng() * 0.45
+    cloud.push(Math.sin(a) * r, rng() * (i < 16 ? 0.6 : 1.8), Math.cos(a) * r)
+  }
+  const mistMat = new PointsMaterial({
+    map: mistMap,
+    color: dark ? 0x1d2a28 : 0x7f9a94,
+    size: 0.75,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    ...(dark ? {} : { blending: AdditiveBlending }),
+  })
+  const mistGeo = new BufferGeometry()
+  mistGeo.setAttribute('position', new Float32BufferAttribute(cloud, 3))
+  const mist = new Points(mistGeo, mistMat)
+  // Mist is decoration only, so it never blocks a raycast.
+  mist.raycast = () => {}
+  root.add(mist)
+
+  // Self-contained idle motion, so roster.ts needs no changes.
+  parts.body!.onBeforeRender = () => {
+    const t = performance.now() / 1000
+    time.value = t
+    mist.rotation.y = t * 0.15
+    mist.position.y = Math.sin(t * 0.8) * 0.05
+    const blink = Math.sin(t * 0.73) > 0.985 ? 0.1 : 1
+    for (const g of glows) g.mat.color.copy(g.base).multiplyScalar(blink * (0.8 + Math.sin(t * 2.3) * 0.2))
+  }
+
   root.visible = false
   return {
     root,
     parts,
     setOpacity(value) {
       material.opacity = value * (peak[id] ?? 1)
+      mistMat.opacity = value * (faint ? 0.05 : dark ? 0.22 : 0.07)
+      for (const g of glows) g.mat.opacity = value * (faint ? 0.3 : 0.85)
       root.visible = value > 0.01
     },
   }
-}
-
-type Add = (name: string, geo: BufferGeometry, y?: number, x?: number, z?: number) => Mesh
-
-const BUILDERS: Record<GhostId, (add: Add, rng: Rng) => void> = {
-  pastor(add, rng) {
-    const ROBE = 0x2b2e30
-    const beads: BufferGeometry[] = []
-    for (let i = 0; i < 15; i++) {
-      const a = Math.PI * (0.08 + (i / 14) * 0.84)
-      beads.push(
-        part(new SphereGeometry(0.02, 4, 3), 0x9c7046, {
-          p: [Math.cos(a) * 0.17, 1.42 - Math.sin(a) * 0.38, 0.235],
-        }, 0.1, rng),
-      )
-    }
-    add(
-      'body',
-      merge([
-        part(
-          roughen(
-            lathe(
-              [[0.5, 0.02], [0.4, 0.35], [0.29, 0.85], [0.26, 1.05], [0.31, 1.35], [0.24, 1.5], [0.11, 1.57]],
-              9,
-            ),
-            0.018,
-          ),
-          ROBE, {}, 0.16, rng,
-        ),
-        // Shoulder cape and sash.
-        part(lathe([[0.44, 1.14], [0.36, 1.38], [0.15, 1.56]], 8), 0x232628, {}, 0.12, rng),
-        part(new CylinderGeometry(0.285, 0.295, 0.11, 9), 0x17191a, { p: [0, 1.02, 0] }, 0.05, rng),
-        // Collar around an empty, dark neck.
-        part(new CylinderGeometry(0.115, 0.125, 0.09, 8, 1, true), 0xc9c4b0, { p: [0, 1.6, 0] }, 0.05, rng),
-        part(new CylinderGeometry(0.105, 0.105, 0.02, 8), 0x050505, { p: [0, 1.62, 0] }, 0, rng),
-        // Cross and beads.
-        ...beads,
-        part(box(0.045, 0.26, 0.03), 0xb0935a, { p: [0, 0.94, 0.3] }, 0.05, rng),
-        part(box(0.15, 0.045, 0.03), 0xb0935a, { p: [0, 0.99, 0.3] }, 0.05, rng),
-      ]),
-    )
-    for (const side of [-1, 1]) {
-      add(
-        side < 0 ? 'armL' : 'armR',
-        merge([
-          part(new CylinderGeometry(0.075, 0.125, 0.72, 6), ROBE, { p: [0, -0.34, 0] }, 0.14, rng),
-          part(box(0.075, 0.17, 0.06), 0xa9aa98, { p: [0, -0.76, 0] }, 0.06, rng),
-        ]),
-        1.43,
-        side * 0.36,
-      )
-    }
-  },
-
-  kuntilanak(add, rng) {
-    const CLOTH = 0xd5d4c6
-    const HAIR = 0x12100f
-    add(
-      'body',
-      merge([
-        part(
-          roughen(
-            lathe([[0.46, 0], [0.37, 0.4], [0.24, 0.95], [0.19, 1.12], [0.24, 1.36], [0.08, 1.5]], 8),
-            0.05,
-          ),
-          CLOTH, {}, 0.12, rng,
-        ),
-        part(new CylinderGeometry(0.05, 0.06, 0.12, 6), 0xbfc2b2, { p: [0, 1.53, 0] }, 0.05, rng),
-      ]),
-    )
-    const strands: BufferGeometry[] = []
-    for (let i = 0; i < 15; i++) {
-      // Around the back and sides, leaving a gap for the face at +Z.
-      const a = 0.62 + (i / 14) * (Math.PI * 2 - 1.24)
-      const len = 0.95 + rng() * 0.45
-      strands.push(
-        part(new ConeGeometry(0.075, len, 4), HAIR, {
-          p: [Math.sin(a) * 0.15, 0.2 - len / 2, Math.cos(a) * 0.13 - 0.03],
-          r: [Math.PI, 0, 0],
-        }, 0.3, rng),
-      )
-    }
-    add(
-      'head',
-      merge([
-        part(new IcosahedronGeometry(0.145, 1), 0xd9dccb, { p: [0, 0.1, 0.02], s: [0.85, 1.12, 0.9] }, 0.04, rng),
-        part(new SphereGeometry(0.17, 7, 4, 0, Math.PI * 2, 0, 1.5), HAIR, { p: [0, 0.13, -0.03] }, 0.3, rng),
-        part(box(0.05, 0.042, 0.02), 0x0c0707, { p: [-0.05, 0.12, 0.142] }, 0, rng),
-        part(box(0.05, 0.042, 0.02), 0x0c0707, { p: [0.05, 0.12, 0.142] }, 0, rng),
-        // The too-wide smile: one bar with raised corners.
-        part(box(0.1, 0.016, 0.02), 0x3b0d0d, { p: [0, 0.018, 0.128] }, 0, rng),
-        part(box(0.035, 0.014, 0.02), 0x3b0d0d, { p: [-0.06, 0.03, 0.12], r: [0, 0, -0.7] }, 0, rng),
-        part(box(0.035, 0.014, 0.02), 0x3b0d0d, { p: [0.06, 0.03, 0.12], r: [0, 0, 0.7] }, 0, rng),
-        ...strands,
-      ]),
-      1.58,
-    )
-    for (const side of [-1, 1]) {
-      add(
-        side < 0 ? 'armL' : 'armR',
-        merge([
-          part(new CylinderGeometry(0.05, 0.11, 0.6, 5), CLOTH, { p: [0, -0.28, 0] }, 0.1, rng),
-          part(box(0.05, 0.24, 0.04), 0xc4c8b6, { p: [0, -0.66, 0] }, 0.05, rng),
-        ]),
-        1.36,
-        side * 0.24,
-      )
-    }
-  },
-
-  pocong(add, rng) {
-    const SHROUD = 0xb9b29a
-    const tie = (y: number, r: number) =>
-      part(new TorusGeometry(r, 0.022, 4, 9), 0x8c8267, { p: [0, y, 0], r: [Math.PI / 2, 0, 0] }, 0.1, rng)
-    add(
-      'body',
-      merge([
-        part(
-          roughen(
-            lathe(
-              [[0.02, 0.02], [0.17, 0.06], [0.15, 0.2], [0.23, 0.55], [0.28, 1], [0.3, 1.3], [0.2, 1.47], [0.19, 1.62], [0.16, 1.76], [0.06, 1.84]],
-              9,
-            ),
-            0.022,
-          ),
-          SHROUD, {}, 0.16, rng,
-        ),
-        // Gathered knot above the head.
-        part(new ConeGeometry(0.12, 0.2, 6), SHROUD, { p: [0, 1.93, 0], r: [Math.PI, 0, 0] }, 0.14, rng),
-        tie(1.85, 0.06),
-        tie(1.47, 0.215),
-        tie(0.95, 0.285),
-        tie(0.2, 0.165),
-        part(new IcosahedronGeometry(0.13, 1), 0x9ea18d, { p: [0, 1.62, 0.085], s: [0.85, 1.1, 0.75] }, 0.06, rng),
-        part(box(0.055, 0.05, 0.02), 0x070606, { p: [-0.045, 1.65, 0.178] }, 0, rng),
-        part(box(0.055, 0.05, 0.02), 0x070606, { p: [0.045, 1.65, 0.178] }, 0, rng),
-        part(box(0.05, 0.03, 0.02), 0x1b1210, { p: [0, 1.555, 0.17] }, 0, rng),
-        // Damp soil stains.
-        part(box(0.2, 0.26, 0.02), 0x6d5f49, { p: [0.05, 0.5, 0.215], r: [0.05, 0, 0.2] }, 0.2, rng),
-      ]),
-    )
-  },
-
-  shadow(add, rng) {
-    add(
-      'body',
-      merge([
-        part(lathe([[0.05, 1.05], [0.15, 1.2], [0.23, 1.75], [0.12, 1.92], [0.05, 1.98]], 6), 0, {}, 0, rng),
-        part(new IcosahedronGeometry(0.13, 0), 0, { p: [0, 2.13, 0], s: [0.85, 1.25, 0.85] }, 0, rng),
-        part(new CylinderGeometry(0.075, 0.035, 1.15, 5), 0, { p: [-0.1, 0.57, 0] }, 0, rng),
-        part(new CylinderGeometry(0.075, 0.035, 1.15, 5), 0, { p: [0.1, 0.57, 0] }, 0, rng),
-        part(new CylinderGeometry(0.05, 0.02, 1.2, 4), 0, { p: [-0.29, 1.24, 0], r: [0, 0, -0.1] }, 0, rng),
-        part(new CylinderGeometry(0.05, 0.02, 1.2, 4), 0, { p: [0.29, 1.24, 0], r: [0, 0, 0.1] }, 0, rng),
-      ]),
-    )
-  },
-
-  leluhur(add, rng) {
-    const CLOTH = 0x241f1c
-    add('body', merge([
-      part(roughen(lathe([[0.48, 0.02], [0.36, 0.6], [0.28, 1.15], [0.36, 1.55], [0.1, 1.75]], 9), 0.02), CLOTH, {}, 0.16, rng),
-      part(new CylinderGeometry(0.3, 0.31, 0.14, 9), 0x6b4a22, { p: [0, 1.1, 0] }, 0.08, rng),
-      part(new IcosahedronGeometry(0.15, 1), 0xbdb9a6, { p: [0, 1.9, 0.02], s: [0.85, 1.15, 0.9] }, 0.06, rng),
-      part(new CylinderGeometry(0.13, 0.16, 0.1, 8), 0x17120f, { p: [0, 2.05, 0] }, 0.1, rng),
-      part(box(0.045, 0.02, 0.02), 0xdfe8e0, { p: [-0.045, 1.93, 0.155] }, 0, rng),
-      part(box(0.045, 0.02, 0.02), 0xdfe8e0, { p: [0.045, 1.93, 0.155] }, 0, rng),
-    ]))
-    for (const side of [-1, 1]) {
-      add(side < 0 ? 'armL' : 'armR', merge([
-        part(new CylinderGeometry(0.075, 0.13, 0.8, 6), CLOTH, { p: [0, -0.38, 0] }, 0.14, rng),
-        part(box(0.08, 0.2, 0.06), 0xbdb9a6, { p: [0, -0.86, 0] }, 0.06, rng),
-      ]), 1.6, side * 0.4)
-    }
-  },
-
-  lost(add, rng) {
-    add('body', merge([
-      part(lathe([[0.34, 0.1], [0.24, 0.7], [0.2, 1.05], [0.23, 1.35], [0.08, 1.48]], 8), 0xdfe3d8, {}, 0.08, rng),
-      part(new IcosahedronGeometry(0.14, 1), 0xcfd8cc, { p: [0, 1.63, 0] }, 0.04, rng),
-    ]))
-  },
-
-  whisper(add, rng) {
-    add('body', merge([0, 1, 2].map((i) =>
-      part(new TorusGeometry(0.25 + i * 0.08, 0.04, 4, 10), 0x9fbfb8, { p: [0, 0.8 + i * 0.35, 0], r: [1.3, i, 0] }, 0.1, rng),
-    )))
-  },
-
-  stalker(add, rng) {
-    BUILDERS.shadow(add, rng)
-  },
-
-  noni(add, rng) {
-    const GOWN = 0xe4e3da
-    const SKIN = 0xd5d8cc
-    const HAIR = 0x5a4326
-    add('body', merge([
-      part(roughen(lathe([[0.62, 0.02], [0.46, 0.35], [0.24, 0.9], [0.16, 1.05], [0.24, 1.36], [0.09, 1.52]], 12), 0.02), GOWN, {}, 0.08, rng),
-      part(new TorusGeometry(0.19, 0.03, 4, 12), 0xb8bbb4, { p: [0, 1.06, 0], r: [Math.PI / 2, 0, 0] }, 0.05, rng),
-      part(new IcosahedronGeometry(0.14, 1), SKIN, { p: [0, 1.68, 0.01], s: [0.85, 1.12, 0.9] }, 0.04, rng),
-      part(new SphereGeometry(0.16, 8, 5, 0, Math.PI * 2, 0, 1.6), HAIR, { p: [0, 1.72, -0.03] }, 0.2, rng),
-      part(new IcosahedronGeometry(0.09, 1), HAIR, { p: [0, 1.76, -0.16] }, 0.2, rng),
-      part(box(0.045, 0.03, 0.02), 0x0c0707, { p: [-0.045, 1.71, 0.135] }, 0, rng),
-      part(box(0.045, 0.03, 0.02), 0x0c0707, { p: [0.045, 1.71, 0.135] }, 0, rng),
-    ]))
-    for (const side of [-1, 1]) {
-      add(side < 0 ? 'armL' : 'armR', merge([
-        part(new CylinderGeometry(0.06, 0.05, 0.62, 6), GOWN, { p: [0, -0.3, 0] }, 0.08, rng),
-        part(box(0.05, 0.2, 0.04), SKIN, { p: [0, -0.7, 0] }, 0.04, rng),
-      ]), 1.4, side * 0.26)
-    }
-  },
-
-  'pocong-lawang'(add, rng) {
-    BUILDERS.pocong(add, rng)
-  },
-
-  corridor(add, rng) {
-    BUILDERS.shadow(add, rng)
-  },
-
-  echo(add, rng) {
-    BUILDERS.whisper(add, rng)
-  },
 }
