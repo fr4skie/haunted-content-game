@@ -12,19 +12,69 @@ import {
   MeshBasicMaterial,
   MeshLambertMaterial,
   PCFShadowMap,
+  PCFSoftShadowMap,
   PerspectiveCamera,
+  REVISION,
   Scene,
   SphereGeometry,
   SpotLight,
+  Vector2,
+  Vector3,
   WebGLRenderer,
+  WebGLRenderTarget,
+  HalfFloatType,
 } from 'three'
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 import type { Settings } from '../core/save'
 import { clamp, damp, lerp } from '../core/math'
 import { box, merge, part } from '../world/kit'
 
 const NIGHT = {
-  normal: { fog: 0x14252a, sky: 0x9fc4cf, ground: 0x2b352c, moon: 0xb9d6e6, hemi: 1.9, moonI: 1.4, exposure: 1.1 },
+  normal: { fog: 0x14252a, sky: 0x9fc4cf, ground: 0x2b352c, moon: 0xb9d6e6, hemi: 1.55, moonI: 1.8, exposure: 1.15 },
   vision: { fog: 0x1d4a30, sky: 0xa8ffc0, ground: 0x4c8a5c, moon: 0xb8ffcc, hemi: 5.2, moonI: 2.6, exposure: 1.35 },
+}
+
+const MOON_OFFSET = new Vector3(-30, 46, -40)
+const SHADOW_EXTENT = 28
+
+/** Vignette and film grain, applied after tone mapping. */
+const HorrorShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    time: { value: 0 },
+    vision: { value: 0 },
+    raise: { value: 0 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float time, vision, raise;
+    varying vec2 vUv;
+    float hash(vec2 p) {
+      p = fract(p * vec2(123.34, 456.21));
+      p += dot(p, p + 45.32);
+      return fract(p.x * p.y);
+    }
+    void main() {
+      vec3 c = texture2D(tDiffuse, vUv).rgb;
+      float d = distance(vUv, vec2(0.5));
+      float strength = mix(0.55, 0.35, vision) + raise * 0.15;
+      c *= 1.0 - smoothstep(0.32, 0.78, d) * strength;
+      float n = hash(gl_FragCoord.xy + fract(time) * 917.0) - 0.5;
+      c += n * mix(0.035, 0.09, vision);
+      float scan = 0.96 + 0.04 * sin(gl_FragCoord.y * 1.6);
+      c = mix(c, c * vec3(0.9, 1.06, 0.92) * scan, vision);
+      gl_FragColor = vec4(c, 1.0);
+    }`,
 }
 
 /** Renderer, camera, sky and lights. Knows nothing about gameplay. */
@@ -49,19 +99,39 @@ export class Stage {
   private brightness = 1
   private scale = 1
   private nightVision = false
+  private composer: EffectComposer
+  private bloom = new UnrealBloomPass(new Vector2(1, 1), 0.35, 0.4, 0.8)
+  private horror = new ShaderPass(HorrorShader)
+  private post = true
+  private moonShadows = true
+  private pixelCap = 2
+  private reducedMotion = false
+  private lightRight = new Vector3().crossVectors(new Vector3(0, 1, 0), MOON_OFFSET).normalize()
+  private lightUp = new Vector3().crossVectors(MOON_OFFSET, this.lightRight).normalize()
 
   constructor(private canvas: HTMLCanvasElement, settings: Settings) {
     this.renderer = new WebGLRenderer({
       canvas,
-      antialias: settings.quality !== 'low',
+      // Smoothing comes from the multisampled composer target instead.
+      antialias: false,
       powerPreference: 'high-performance',
     })
     this.renderer.toneMapping = ACESFilmicToneMapping
     this.renderer.shadowMap.enabled = true
-    this.renderer.shadowMap.type = PCFShadowMap
+    // r182 removed PCFSoftShadowMap: from there on PCFShadowMap is the soft filter.
+    this.renderer.shadowMap.type = Number(REVISION) < 182 ? PCFSoftShadowMap : PCFShadowMap
     this.scene.fog = this.fog
     this.camera.rotation.order = 'YXZ'
-    this.moon.position.set(-30, 46, -40)
+    this.moon.position.copy(MOON_OFFSET)
+    const cam = this.moon.shadow.camera
+    cam.left = cam.bottom = -SHADOW_EXTENT
+    cam.right = cam.top = SHADOW_EXTENT
+    cam.near = 1
+    cam.far = 140
+    this.moon.shadow.bias = -0.0004
+    this.moon.shadow.normalBias = 0.05
+    this.moon.shadow.radius = 3
+    this.torch.shadow.radius = 4
 
     // Starts ahead of the held camera so it never overexposes it.
     this.torch.position.set(0.12, -0.12, -0.95)
@@ -72,7 +142,14 @@ export class Stage {
     this.viewModel = this.buildViewModel()
     this.camera.add(this.torch, this.torch.target, this.viewModel)
     this.buildSky()
-    this.scene.add(this.camera, this.hemi, this.moon, this.sky)
+    this.scene.add(this.camera, this.hemi, this.moon, this.moon.target, this.sky)
+
+    const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType })
+    this.composer = new EffectComposer(this.renderer, target)
+    this.composer.addPass(new RenderPass(this.scene, this.camera))
+    this.composer.addPass(this.bloom)
+    this.composer.addPass(new OutputPass())
+    this.composer.addPass(this.horror)
     this.applySettings(settings)
   }
 
@@ -81,14 +158,27 @@ export class Stage {
     this.scale = s.renderScale
     const shadow = s.quality !== 'low'
     this.torch.castShadow = shadow
-    const size = s.quality === 'high' ? 1024 : 512
-    if (this.torch.shadow.mapSize.x !== size) {
-      this.torch.shadow.mapSize.set(size, size)
-      this.torch.shadow.map?.dispose()
-      this.torch.shadow.map = null
+    const high = s.quality === 'high'
+    this.moonShadows = shadow
+    for (const [light, size] of [
+      [this.torch, high ? 1024 : 512],
+      [this.moon, high ? 2048 : 1024],
+    ] as const) {
+      if (light.shadow.mapSize.x === size) continue
+      light.shadow.mapSize.set(size, size)
+      light.shadow.map?.dispose()
+      light.shadow.map = null
     }
-    const cap = s.quality === 'high' ? 2 : s.quality === 'medium' ? 1.25 : 1
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cap) * this.scale)
+    this.pixelCap = high ? 1.75 : s.quality === 'medium' ? 1.25 : 1
+    this.reducedMotion = s.reducedMotion
+    // Low quality renders straight to the canvas, with no post-processing cost.
+    this.post = s.quality !== 'low'
+    const samples = high ? 4 : 2
+    for (const rt of [this.composer.renderTarget1, this.composer.renderTarget2]) {
+      if (rt.samples === samples) continue
+      rt.samples = samples
+      rt.dispose()
+    }
     this.setNightVision(this.nightVision)
     this.resize()
   }
@@ -96,7 +186,12 @@ export class Stage {
   resize() {
     const w = this.canvas.clientWidth || window.innerWidth
     const h = this.canvas.clientHeight || window.innerHeight
+    // Read here too, so moving to a screen with another DPI is picked up.
+    const ratio = Math.min(window.devicePixelRatio || 1, this.pixelCap) * this.scale
+    this.renderer.setPixelRatio(ratio)
     this.renderer.setSize(w, h, false)
+    this.composer.setPixelRatio(ratio)
+    this.composer.setSize(w, h)
     this.camera.aspect = w / Math.max(h, 1)
     this.camera.updateProjectionMatrix()
   }
@@ -119,6 +214,10 @@ export class Stage {
     this.moon.intensity = n.moonI
     this.skyMat.color.set(on ? 0x86ffb0 : 0xffffff).multiplyScalar(on ? 2.4 : 1)
     this.renderer.toneMappingExposure = n.exposure * this.brightness
+    // Night vision brightens everything, so only the hottest pixels may bloom.
+    this.bloom.threshold = on ? 1.6 : 0.8
+    this.bloom.strength = on ? 0.45 : 0.35
+    this.horror.uniforms.vision.value = on ? 1 : 0
   }
 
   setTorch(on: boolean) {
@@ -144,7 +243,24 @@ export class Stage {
   render() {
     this.sky.position.copy(this.camera.position)
     this.applyAtmosphere()
-    this.renderer.render(this.scene, this.camera)
+    if (!this.post) {
+      this.renderer.render(this.scene, this.camera)
+      return
+    }
+    this.horror.uniforms.time.value = this.reducedMotion ? 0 : (performance.now() / 1000) % 100
+    this.horror.uniforms.raise.value = this.raise
+    this.composer.render()
+  }
+
+  /** Keeps the moon's shadow box around the player, snapped to texels to stop shimmer. */
+  private followMoon() {
+    const texel = (SHADOW_EXTENT * 2) / this.moon.shadow.mapSize.x
+    const p = this.moon.target.position.copy(this.camera.position)
+    for (const axis of [this.lightRight, this.lightUp]) {
+      const d = p.dot(axis)
+      p.addScaledVector(axis, Math.round(d / texel) * texel - d)
+    }
+    this.moon.position.copy(p).add(MOON_OFFSET)
   }
 
   /** Recomputed every frame, so outdoor maps get their normal values back. */
@@ -155,7 +271,9 @@ export class Stage {
     this.fog.color.setHex(indoor && !nv ? 0x0c0a08 : n.fog)
     this.fog.density = indoor ? (nv ? 0.033 : 0.05) : nv ? 0.03 : 0.034
     this.hemi.intensity = n.hemi * (indoor ? (nv ? 0.85 : 0.45) : 1)
-    // The moon casts no shadows, so it would shine through the ceiling.
+    // Indoors the moon stays faint and skips its shadow pass.
+    this.moon.castShadow = this.moonShadows && !indoor
+    this.followMoon()
     this.moon.intensity = n.moonI * (indoor ? 0.15 : 1)
   }
 
@@ -215,6 +333,17 @@ export class Stage {
   }
 
   dispose() {
+    for (const pass of this.composer.passes) pass.dispose()
+    this.composer.dispose()
+    this.torch.dispose()
+    this.moon.dispose()
+    for (const root of [this.sky, this.viewModel]) {
+      root.traverse((o) => {
+        if (!(o instanceof Mesh)) return
+        o.geometry.dispose()
+        for (const m of [o.material].flat()) m.dispose()
+      })
+    }
     this.renderer.dispose()
   }
 }

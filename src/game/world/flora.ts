@@ -10,7 +10,7 @@ export function frangipani(rng: Rng): BufferGeometry {
   const parts: BufferGeometry[] = []
   const grow = (from: Vector3, dir: Vector3, len: number, r: number, depth: number) => {
     const to = from.clone().addScaledVector(dir, len)
-    parts.push(limb(from, to, r, r * 0.72, BARK, rng))
+    parts.push(limb(from, to, r, r * 0.72, BARK, rng, 5, 'bark'))
     if (depth === 0) {
       parts.push(
         part(
@@ -41,7 +41,7 @@ export function frangipani(rng: Rng): BufferGeometry {
 /** Dense silhouette tree for the ring outside the walls. */
 export function backdropTree(rng: Rng): BufferGeometry {
   const parts = [
-    limb(new Vector3(0, -0.5, 0), new Vector3(0.2, 5, 0), 0.4, 0.24, 0x4b4238, rng),
+    limb(new Vector3(0, -0.5, 0), new Vector3(0.2, 5, 0), 0.4, 0.24, 0x4b4238, rng, 5, 'bark'),
   ]
   for (let i = 0; i < 4; i++) {
     parts.push(
@@ -74,15 +74,16 @@ export function banyan(rng: Rng): BufferGeometry {
         0x5d5145,
         rng,
         6,
+        'bark',
       ),
     )
   }
-  parts.push(limb(new Vector3(0, -0.4, 0), new Vector3(0, 6, 0), 1.5, 0.9, 0x5d5145, rng, 7))
+  parts.push(limb(new Vector3(0, -0.4, 0), new Vector3(0, 6, 0), 1.5, 0.9, 0x5d5145, rng, 7, 'bark'))
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2 + rng() * 0.4
     const reach = 4.2 + rng() * 2.6
     const end = new Vector3(Math.cos(a) * reach, 7 + rng() * 2, Math.sin(a) * reach)
-    parts.push(limb(new Vector3(0, 5, 0), end, 0.55, 0.2, 0x5d5145, rng))
+    parts.push(limb(new Vector3(0, 5, 0), end, 0.55, 0.2, 0x5d5145, rng, 5, 'bark'))
     parts.push(
       part(
         roughen(new IcosahedronGeometry(2.5 + rng(), 1), 0.3, i),
@@ -105,6 +106,7 @@ export function banyan(rng: Rng): BufferGeometry {
           0x6b6152,
           rng,
           3,
+          'bark',
         ),
       )
     }

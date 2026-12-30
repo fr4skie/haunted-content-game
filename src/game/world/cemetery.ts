@@ -6,6 +6,7 @@ import {
   DoubleSide,
   Group,
   InstancedMesh,
+  type Material,
   Mesh,
   MeshBasicMaterial,
   MeshLambertMaterial,
@@ -18,7 +19,7 @@ import type { ItemId } from '../config/items'
 import type { EvidenceTarget } from '../systems/recorder'
 import { Colliders } from './colliders'
 import { backdropTree, bamboo, banyan, frangipani, grassTuft } from './flora'
-import { box, merge, part } from './kit'
+import { box, merge, part, surfaceMaterials, zoneSurfaces } from './kit'
 import { missionItemGeometry } from './missionItems'
 import * as props from './props'
 import type { Interactable, Point, World, Zone } from './types'
@@ -80,10 +81,11 @@ export function buildCemetery(): World {
   const group = new Group()
   const solid = new Colliders(BOUND)
   const matte = new MeshLambertMaterial({ vertexColors: true })
+  const surfaces = surfaceMaterials()
   const blades = new MeshLambertMaterial({ vertexColors: true, side: DoubleSide })
 
   const addMesh = (geo: BufferGeometry, x: number, z: number, yaw = 0, lift = 0) => {
-    const mesh = new Mesh(geo, matte)
+    const mesh = new Mesh(geo, surfaces)
     mesh.position.set(x, height(x, z) + lift, z)
     mesh.rotation.y = yaw
     mesh.castShadow = true
@@ -92,7 +94,7 @@ export function buildCemetery(): World {
     return mesh
   }
 
-  group.add(buildGround(matte, rng))
+  group.add(buildGround(surfaces, rng))
 
   // Landmarks -------------------------------------------------------------
   addMesh(banyan(rng), 8, -35)
@@ -198,6 +200,8 @@ export function buildCemetery(): World {
   ): Interactable => {
     const object = new Group()
     const mesh = new Mesh(missionItemGeometry(item, rng), matte)
+    mesh.castShadow = true
+    mesh.receiveShadow = true
     const marker = new Mesh(
       new PlaneGeometry(0.7, 0.7).rotateX(-Math.PI / 2),
       new MeshBasicMaterial({
@@ -272,7 +276,7 @@ export function buildCemetery(): World {
       reserved.push({ x, z, r: 1.05 })
     }
   }
-  kinds.forEach((geo, i) => group.add(instances(geo, matte, gravePlaces[i]!)))
+  kinds.forEach((geo, i) => group.add(instances(geo, surfaces, gravePlaces[i]!)))
 
   const treeKinds = [frangipani(rng), frangipani(rng), frangipani(rng)]
   const treePlaces: Placement[][] = treeKinds.map(() => [])
@@ -286,7 +290,7 @@ export function buildCemetery(): World {
     reserved.push({ x, z, r: 2 })
     placed++
   }
-  treeKinds.forEach((geo, i) => group.add(instances(geo, matte, treePlaces[i]!)))
+  treeKinds.forEach((geo, i) => group.add(instances(geo, surfaces, treePlaces[i]!)))
 
   // Bamboo screens the hidden zone from the main path.
   const bambooPlaces: Placement[] = [
@@ -294,7 +298,7 @@ export function buildCemetery(): World {
     [30, -30], [33, -27], [35, 30], [-36, 30], [-33, 33],
   ].map(([x, z]) => ({ x: x!, z: z!, yaw: rng() * 6, scale: 0.9 + rng() * 0.3 }))
   bambooPlaces.forEach((b) => solid.circle(b.x, b.z, 1.05))
-  group.add(instances(bamboo(rng), matte, bambooPlaces))
+  group.add(instances(bamboo(rng), surfaces, bambooPlaces))
 
   const ring: Placement[] = []
   for (let i = 0; i < 66; i++) {
@@ -310,7 +314,7 @@ export function buildCemetery(): World {
       scale: 0.9 + rng() * 0.6,
     })
   }
-  group.add(instances(backdropTree(rng), matte, ring, false))
+  group.add(instances(backdropTree(rng), surfaces, ring))
 
   const tufts: Placement[] = []
   for (let i = 0; i < 1100; i++) {
@@ -378,7 +382,7 @@ interface Placement extends Point {
 
 function instances(
   geo: BufferGeometry,
-  material: MeshLambertMaterial,
+  material: Material | Material[],
   places: Placement[],
   shadows = true,
 ) {
@@ -397,7 +401,7 @@ function instances(
   return mesh
 }
 
-function buildGround(material: MeshLambertMaterial, rng: Rng) {
+function buildGround(material: Material[], rng: Rng) {
   const plane = new PlaneGeometry(140, 140, 112, 112).rotateX(-Math.PI / 2)
   const pos = plane.getAttribute('position')
   for (let i = 0; i < pos.count; i++) pos.setY(i, height(pos.getX(i), pos.getZ(i)))
@@ -421,7 +425,8 @@ function buildGround(material: MeshLambertMaterial, rng: Rng) {
     for (let v = 0; v < 3; v++) c.toArray(colors, (i + v) * 3)
   }
   geo.setAttribute('color', new BufferAttribute(colors, 3))
-  const mesh = new Mesh(geo, material)
+  const textured = zoneSurfaces(geo, (x, _y, z) => (pathDistance(x, z) < 1.4 ? 'stone' : 'soil'))
+  const mesh = new Mesh(textured, material)
   mesh.receiveShadow = true
   return mesh
 }
@@ -437,11 +442,11 @@ function buildWalls(
   const run = (segments: [number, number][], place: (t: number) => Point, yaw: number) => {
     for (const [centre, length] of segments) {
       const pieces: BufferGeometry[] = [
-        part(box(length, 2.3, 0.3), 0x8a8d7e, { p: [0, 0.9, 0] }, 0.08, rng),
-        part(box(length, 0.14, 0.46), 0x6e746a, { p: [0, 2.1, 0] }, 0.05, rng),
+        part(box(length, 2.3, 0.3), 0x8a8d7e, { p: [0, 0.9, 0] }, 0.08, rng, 'plaster'),
+        part(box(length, 0.14, 0.46), 0x6e746a, { p: [0, 2.1, 0] }, 0.05, rng, 'stone'),
       ]
       for (let x = -length / 2; x <= length / 2; x += 4.3) {
-        pieces.push(part(box(0.42, 2.5, 0.46), 0x7b8074, { p: [x, 1, 0] }, 0.08, rng))
+        pieces.push(part(box(0.42, 2.5, 0.46), 0x7b8074, { p: [x, 1, 0] }, 0.08, rng, 'brick'))
       }
       const at = place(centre)
       addMesh(merge(pieces), at.x, at.z, yaw)

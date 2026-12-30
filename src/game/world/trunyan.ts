@@ -7,7 +7,7 @@ import { clamp, createRng } from '../core/math'
 import type { EvidenceTarget } from '../systems/recorder'
 import { Colliders } from './colliders'
 import { bamboo, banyan, frangipani, grassTuft } from './flora'
-import { merge, part } from './kit'
+import { merge, part, surfaceMaterials, zoneSurfaces } from './kit'
 import { missionItemGeometry, missionMarker } from './missionItems'
 import * as props from './props'
 import type { Interactable, Point, World, Zone } from './types'
@@ -48,8 +48,10 @@ export function buildTrunyan(): World {
   const solid = new Colliders(BOUND)
   const matte = new MeshLambertMaterial({ vertexColors: true })
 
+  const surfaces = surfaceMaterials()
+
   const add = (geo: BufferGeometry, x: number, z: number, yaw = 0, scale = 1) => {
-    const mesh = new Mesh(geo, matte)
+    const mesh = new Mesh(geo, surfaces)
     mesh.position.set(x, height(x, z), z)
     mesh.rotation.y = yaw
     mesh.scale.setScalar(scale)
@@ -70,7 +72,10 @@ export function buildTrunyan(): World {
   }
   ground.setAttribute('color', new BufferAttribute(colors, 3))
   ground.computeVertexNormals()
-  const floor = new Mesh(ground, matte)
+  const floor = new Mesh(
+    zoneSurfaces(ground, (x, _y, z) => (pathDistance(x, z) < 1.4 ? 'stone' : 'soil')),
+    surfaces,
+  )
   floor.receiveShadow = true
   group.add(floor)
 
@@ -86,9 +91,9 @@ export function buildTrunyan(): World {
   solid.circle(4, -31, 3.8)
 
   const house = merge([
-    part(new BoxGeometry(3.4, 2, 2.8), 0x5b4633, { p: [0, 1, 0] }, 0.1, rng),
-    part(new ConeGeometry(3, 1.5, 4), 0x2f2a26, { p: [0, 2.75, 0], r: [0, Math.PI / 4, 0] }, 0.1, rng),
-    part(new BoxGeometry(0.8, 1.3, 0.1), 0x1b140f, { p: [0, 0.65, 1.42] }, 0.05, rng),
+    part(new BoxGeometry(3.4, 2, 2.8), 0x5b4633, { p: [0, 1, 0] }, 0.1, rng, 'wood'),
+    part(new ConeGeometry(3, 1.5, 4), 0x2f2a26, { p: [0, 2.75, 0], r: [0, Math.PI / 4, 0] }, 0.1, rng, 'wood'),
+    part(new BoxGeometry(0.8, 1.3, 0.1), 0x1b140f, { p: [0, 0.65, 1.42] }, 0.05, rng, 'wood'),
   ])
   for (const [x, z] of [[-9, 20], [9, 22], [-10, 2], [10, 0], [-8, -8], [31, -29]] as const) {
     add(house, x, z)
@@ -96,10 +101,10 @@ export function buildTrunyan(): World {
   }
 
   // Jetty and boats. The planks sit over the shore.
-  const deck = merge([part(new BoxGeometry(8, 0.14, 2.2), 0x4a3a2a, { p: [0, 0.08, 0] }, 0.12, rng)])
+  const deck = merge([part(new BoxGeometry(8, 0.14, 2.2), 0x4a3a2a, { p: [0, 0.08, 0] }, 0.12, rng, 'wood')])
   const jetty = add(deck, -26, 8)
   jetty.position.y = 0
-  const hull = merge([part(new BoxGeometry(3, 0.4, 0.9), 0x3d2c20, {}, 0.12, rng)])
+  const hull = merge([part(new BoxGeometry(3, 0.4, 0.9), 0x3d2c20, {}, 0.12, rng, 'wood')])
   const boat = add(hull, -28, 14, 0.3)
   boat.position.y = -0.2
 
@@ -136,7 +141,10 @@ export function buildTrunyan(): World {
     id: string, item: ItemId, label: string, x: number, z: number, evidence = false,
   ): Interactable => {
     const object = new Group()
-    object.add(new Mesh(missionItemGeometry(item, rng), matte))
+    const mesh = new Mesh(missionItemGeometry(item, rng), matte)
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    object.add(mesh)
     if (item === 'battery' || item === 'gate-key') object.add(missionMarker())
     object.position.set(x, height(x, z) + 0.05, z)
     group.add(object)

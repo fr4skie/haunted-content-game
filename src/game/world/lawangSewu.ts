@@ -7,7 +7,9 @@ import type { ItemId } from '../config/items'
 import { clamp, createRng, type Rng } from '../core/math'
 import type { EvidenceTarget } from '../systems/recorder'
 import { Colliders } from './colliders'
-import { box, merge, part } from './kit'
+import {
+  box, merge, part as basePart, skin, surfaceMaterials, zoneSurfaces, type Surface,
+} from './kit'
 import { missionItemGeometry, missionMarker } from './missionItems'
 import * as props from './props'
 import type { Interactable, Point, World, Zone } from './types'
@@ -72,6 +74,34 @@ const WOOD = 0x4a3323
 const PAPER = 0xcfc5a6
 
 type Vec = [number, number, number]
+
+/** Jenis permukaan ditentukan dari warna dasar. Warna lain tetap polos. */
+const SKINS: Record<number, Surface> = {
+  [PLASTER]: 'plaster',
+  [TRIM]: 'plaster',
+  [BRICK]: 'brick',
+  [IRON]: 'iron',
+  [WOOD]: 'wood',
+  0x3f2c1e: 'wood', // daun pintu
+  0x1c130d: 'wood',
+  0x6a5a44: 'wood',
+  0x4a4036: 'stone', // dinding bawah tanah
+  0x6b665c: 'stone', // balok beton
+  0x5a4a3a: 'iron', // pipa
+  0x8c7a4a: 'iron', // ujung pagar
+}
+
+const part = (...args: Parameters<typeof basePart>) =>
+  skin(SKINS[args[1]] ?? 'plain', basePart(...args))
+
+/** Salinan material yang diredupkan untuk interior. Teksturnya tetap dipakai bersama. */
+let indoorCache: ReturnType<typeof surfaceMaterials> | null = null
+const indoorMaterials = () =>
+  (indoorCache ??= surfaceMaterials().map((material) => {
+    const copy = material.clone()
+    copy.color.multiply(new Color(0xa39c92))
+    return copy
+  }))
 
 const block = (rng: Rng, hex: number, size: Vec, p: Vec, r: Vec = [0, 0, 0]) =>
   part(box(...size), hex, { p, r }, 0.1, rng)
@@ -158,8 +188,10 @@ export function buildLawangSewu(): World {
   // The tint dulls every surface, so the flashlight matters.
   const matte = new MeshLambertMaterial({ vertexColors: true, color: 0xa39c92 })
 
+  const surfaces = indoorMaterials()
+
   const add = (geo: BufferGeometry, shadow = true) => {
-    const mesh = new Mesh(geo, matte)
+    const mesh = new Mesh(geo, surfaces)
     mesh.castShadow = shadow
     mesh.receiveShadow = true
     group.add(mesh)
@@ -187,7 +219,13 @@ export function buildLawangSewu(): World {
     for (let v = 0; v < 6; v++) tint.toArray(colors, (i + v) * 3)
   }
   ground.setAttribute('color', new BufferAttribute(colors, 3))
-  add(ground, false)
+  add(
+    zoneSurfaces(ground, (x, y, _z) => {
+      if (x < -26.5) return 'soil' // halaman luar
+      return y < -0.01 ? 'stone' : 'tile' // ramp dan bawah tanah dari batu
+    }),
+    false,
+  )
 
   const walls: BufferGeometry[] = []
   for (const [x1, z1, x2, z2, base] of WALLS) {
@@ -303,7 +341,7 @@ export function buildLawangSewu(): World {
   put(gate, -26.5, 12)
   solid.box(-26.5, 12, 0.25, 2.9, false)
   // Stone threshold that marks the way out.
-  put([block(rng, TRIM, [2.6, 0.05, 5.4], [0, 0.02, 0])], -25, 12)
+  put([skin('stone', block(rng, TRIM, [2.6, 0.05, 5.4], [0, 0.02, 0]))], -25, 12)
 
   // Archive room and hall corners.
   const shelves: Vec[] = [
@@ -329,7 +367,7 @@ export function buildLawangSewu(): World {
   }
 
   // Ramp: step edges and handrails. The walking surface stays a smooth ramp.
-  for (let z = 1.5; z > -6; z -= 0.8) put([block(rng, TRIM, [7.4, 0.05, 0.16], [0, 0.03, 0])], 24, z)
+  for (let z = 1.5; z > -6; z -= 0.8) put([skin('stone', block(rng, TRIM, [7.4, 0.05, 0.16], [0, 0.03, 0]))], 24, z)
   for (const x of [20.45, 27.55]) {
     put([block(rng, IRON, [0.09, 0.09, 8.35], [0, 0, 0], [-Math.atan(-DEPTH / 8), 0, 0])], x, -2, 0, DEPTH / 2 + 0.95)
     for (let z = 1; z > -6; z -= 1.75) put([block(rng, IRON, [0.07, 0.95, 0.07], [0, 0.47, 0])], x, z)
@@ -438,7 +476,10 @@ export function buildLawangSewu(): World {
     id: string, item: ItemId, label: string, x: number, z: number, evidence = false,
   ): Interactable => {
     const object = new Group()
-    object.add(new Mesh(missionItemGeometry(item, rng), matte))
+    const mesh = new Mesh(missionItemGeometry(item, rng), matte)
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    object.add(mesh)
     if (item === 'battery' || item === 'gate-key') object.add(missionMarker())
     object.position.set(x, height(x, z) + 0.05, z)
     group.add(object)

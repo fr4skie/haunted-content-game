@@ -8,12 +8,31 @@ import {
 } from 'three'
 import type { Rng } from '../core/math'
 import type { ItemId } from '../config/items'
-import { box, merge, part } from './kit'
+import { box, merge, part as basePart, skin, type Surface } from './kit'
 
 const STONE = 0xa3a596
 const STONE_DARK = 0x7c8277
 const IRON = 0x3f4746
 const WOOD = 0x77604a
+
+/** Jenis permukaan ditentukan dari warna dasar. Warna lain tetap polos. */
+const SKINS: Record<number, Surface> = {
+  [STONE]: 'stone',
+  [STONE_DARK]: 'stone',
+  [IRON]: 'iron',
+  [WOOD]: 'wood',
+  0x5d5148: 'wood', // atap pondok
+  0x4c3d30: 'wood', // pintu
+  0x8b8a7a: 'plaster', // dinding pondok
+  0x9a9b8c: 'plaster', // pilar gerbang
+  0x7a4a3a: 'brick', // atap pendopo
+  0x8f8f83: 'tile', // lantai pendopo
+  0x6a5947: 'soil',
+  0x6d5d49: 'soil', // gundukan makam
+}
+
+const part = (...args: Parameters<typeof basePart>) =>
+  skin(SKINS[args[1]] ?? 'plain', basePart(...args))
 
 /** Four plain grave shapes. Deliberately no writing or religious marks. */
 export function graves(rng: Rng): BufferGeometry[] {
@@ -195,6 +214,6 @@ export function itemGeometry(item: ItemId, rng: Rng): BufferGeometry {
       return merge(parts)
   }
   default:
-    return box(0.25, 0.25, 0.25)
+    return part(box(0.25, 0.25, 0.25), 0x888888, {}, 0.05, rng)
 }
 }

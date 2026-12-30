@@ -1,4 +1,13 @@
-import { Light, Mesh, Texture, type Object3D } from 'three'
+import {
+  InstancedMesh,
+  Light,
+  Mesh,
+  MeshLambertMaterial,
+  MeshPhongMaterial,
+  MeshStandardMaterial,
+  Texture,
+  type Object3D,
+} from 'three'
 import { AudioEngine } from '../audio/audio'
 import { getMission, type MapId } from '../config/maps'
 import { Emitter } from '../core/emitter'
@@ -76,7 +85,7 @@ const MENU_MAP: MapId = 'jeruk-purut'
 /** Frees GPU memory held by a world or ghost that is being replaced. */
 function disposeTree(root: Object3D) {
   root.traverse((object) => {
-    if (object instanceof Light) object.dispose()
+    if (object instanceof Light || object instanceof InstancedMesh) object.dispose()
     const { geometry, material } = object as Partial<Mesh>
     geometry?.dispose()
     for (const m of [material].flat()) {
@@ -86,6 +95,26 @@ function disposeTree(root: Object3D) {
       }
       m.dispose()
     }
+  })
+}
+
+/**
+ * Turns shadows on for lit meshes. Ghosts only receive: a faded ghost that still
+ * cast a shadow would give away its position.
+ */
+function enableShadows(root: Object3D, cast: boolean) {
+  root.traverse((object) => {
+    if (!(object instanceof Mesh)) return
+    const materials = [object.material].flat()
+    const lit = materials.every(
+      (m) =>
+        m instanceof MeshLambertMaterial ||
+        m instanceof MeshStandardMaterial ||
+        m instanceof MeshPhongMaterial,
+    )
+    if (!lit) return
+    object.receiveShadow = true
+    object.castShadow = cast && materials.every((m) => !m.transparent)
   })
 }
 
@@ -115,7 +144,7 @@ export class Engine {
     this.level = LEVELS[MENU_MAP]
     this.world = this.level.build()
     this.ghosts = this.level.ghosts()
-    this.stage.scene.add(this.world.group, ...this.ghosts.map((g) => g.model.root))
+    this.addToScene()
     this.audio.setVolumes(settings)
 
     const opts = { signal: this.abort.signal }
@@ -186,6 +215,12 @@ export class Engine {
     this.world = level.build()
     this.ghosts = level.ghosts()
     this.menuFigure = 0
+    this.addToScene()
+  }
+
+  private addToScene() {
+    enableShadows(this.world.group, true)
+    this.ghosts.forEach((g) => enableShadows(g.model.root, false))
     this.stage.scene.add(this.world.group, ...this.ghosts.map((g) => g.model.root))
   }
 
@@ -323,6 +358,9 @@ export class Engine {
     this.abort.abort()
     this.input.dispose()
     this.audio.dispose()
+    const roots = [this.world.group, ...this.ghosts.map((g) => g.model.root)]
+    this.stage.scene.remove(...roots)
+    roots.forEach(disposeTree)
     this.stage.dispose()
     this.events.clear()
   }
