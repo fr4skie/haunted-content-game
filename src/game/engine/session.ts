@@ -7,12 +7,14 @@ import { BATTERY, CAMERA, PLAYER } from '../config/tuning'
 import type { Action } from '../core/input'
 import { angleDelta, clamp, damp } from '../core/math'
 import type { Settings } from '../core/save'
-import type { Ghost, GhostContext } from '../ghosts/ghost'
+import type { Ghost } from '../ghosts/ghost'
+import { TABOO, type AdatContext, type TabooZone } from '../ghosts/roster'
 import { Inventory } from '../systems/inventory'
 import { Livestream } from '../systems/livestream'
 import { Mission, type MissionStatus } from '../systems/mission'
 import { Recorder, type Evidence } from '../systems/recorder'
 import { scoreMission, type MissionResult } from '../systems/score'
+import type { Sanctuary } from '../world/trunyan'
 import type { Interactable, World } from '../world/types'
 import type { HudState, Notice } from './hud'
 import { Player, type MoveIntent } from './player'
@@ -49,11 +51,19 @@ export class Session {
   private tension = 0
   private danger = false
   private shake = 0
+  private aroma: number | null = null
+  private sheltered = false
   private focused: Interactable | null = null
   private ended = false
   private hintsDone = new Set<string>()
   private hintUntil = { inventory: 0, chase: 0 }
   private soundIn: Record<string, number>
+  private tabooLevel = 0
+  private tabooCalm = 0
+  private tabooGrace = 0
+  private inCage = false
+  private tabooTold = false
+  private dock = { x: 0, z: 0 }
   private eye = new Vector3()
   private forward = new Vector3()
 
@@ -86,6 +96,11 @@ export class Session {
     ghosts.forEach((g) => g.reset(def.ghostStartDelay[g.def.id]))
     stage.setNightVision(false)
     stage.setTorch(false)
+    this.aroma = this.aromaHere()
+    stage.setAroma(this.aroma)
+    // Pemain tiba lewat dermaga, jadi titik awal dipakai sebagai sumber riak air.
+    this.dock = { x: this.player.pos.x, z: this.player.pos.z }
+    this.updateNature()
   }
 
   // Input ------------------------------------------------------------------
@@ -198,6 +213,15 @@ export class Session {
       return
     }
     item.taken = true
+    const sacred = this.sacredZone()
+    if (
+      sacred &&
+      item.item !== 'gate-key' &&
+      !item.evidence &&
+      Math.hypot(item.x - sacred.x, item.z - sacred.z) < TABOO.offeringRadius
+    ) {
+      this.breakTaboo('Kamu mengambil benda dari sekitar makam.')
+    }
     if (item.object) item.object.visible = false
     this.audio.play('pickup')
     const def = ITEMS[item.item]
@@ -340,6 +364,9 @@ export class Session {
       missionSec: mission.elapsed,
     })
     this.updateZones()
+    this.updateTaboo(dt)
+    this.updateNature()
+    this.updateAroma(dt)
     this.updateAnomalySounds(dt)
     this.focused = this.findInteractable()
     if (player.travelled > 4) this.hintsDone.add('move')
@@ -360,7 +387,10 @@ export class Session {
   private updateGhosts(dt: number, time: number) {
     const { player, mission } = this
     const signature = this.ghosts.find((g) => g.def.id === this.def.signatureGhost)
-    const ctx: GhostContext = {
+    const ctx: AdatContext = {
+      lit: this.torch || this.raised,
+      tabooLevel: this.tabooLevel,
+      hush: (seconds) => this.audio.hush(seconds),
       world: this.world,
       player: { x: player.pos.x, z: player.pos.z, yaw: player.yaw },
       signatureActive: !!signature && signature.state !== 'Hidden',
@@ -385,6 +415,11 @@ export class Session {
     let danger = false
     for (const ghost of this.ghosts) {
       const before = ghost.state
+      // Pelanggaran mempercepat kemunculan semua entitas di map ini.
+      if (this.tabooLevel && before === 'Hidden') {
+        const timer = ghost as unknown as { cooldown: number }
+        timer.cooldown -= dt * this.tabooLevel * 0.6
+      }
       ghost.update(dt, time, ctx)
       if (before !== ghost.state) this.onGhostState(ghost)
       if (ghost.state === 'Hidden' || ghost.state === 'Disappear') continue
@@ -398,6 +433,10 @@ export class Session {
   }
 
   private onGhostState(ghost: Ghost) {
+    if (ghost.def.id === 'leluhur' && ghost.state === 'Appear' && !this.hintsDone.has('guard')) {
+      this.hintsDone.add('guard')
+      this.events.caption('Ia tidak bergerak selama kamu menyorotnya')
+    }
     if (ghost.state === 'Appear') this.stream.moment('ghost', 0.18)
     if (ghost.state === 'Warn') this.stream.moment('warning', 0.1)
     if (ghost.state === 'Chase') {
@@ -423,7 +462,88 @@ export class Session {
     }
   }
 
+  /** Hanya Map 02 (punya aroma Taru Menyan) yang memiliki area sakral. */
+  private sacredZone(): TabooZone | null {
+    if (!('aroma' in this.world)) return null
+    const zone = this.world.zones.find((z) => z.id === 'encounter')
+    return zone ? { x: zone.x, z: zone.z, radius: TABOO.cageRadius } : null
+  }
+
+  private updateTaboo(dt: number) {
+    const sacred = this.sacredZone()
+    if (!sacred) return
+    this.tabooGrace -= dt
+    if (this.tabooLevel) {
+      this.tabooCalm -= dt
+      if (this.tabooCalm <= 0) {
+        this.tabooLevel--
+        this.tabooCalm = TABOO.calmSec
+        this.events.caption('Suasana perlahan kembali tenang')
+      }
+    }
+    const d = Math.hypot(sacred.x - this.player.pos.x, sacred.z - this.player.pos.z)
+    if (!this.tabooTold && d < TABOO.offeringRadius + 4) {
+      this.tabooTold = true
+      this.events.notice({
+        tone: 'info',
+        title: 'Pantangan makam',
+        detail: 'Jaga jarak dari kurungan bambu dan jangan ambil apa pun di dekatnya.',
+      })
+    }
+    // Harus keluar dulu sebelum pelanggaran zona bisa terhitung lagi.
+    if (d > sacred.radius + 1.5) this.inCage = false
+    else if (d < sacred.radius && !this.inCage && this.tabooGrace <= 0) {
+      this.inCage = true
+      this.breakTaboo('Kamu terlalu dekat dengan kurungan bambu sakral.')
+    }
+  }
+
+  private breakTaboo(detail: string) {
+    this.tabooLevel = Math.min(TABOO.maxLevel, this.tabooLevel + 1)
+    this.tabooCalm = TABOO.calmSec
+    this.tabooGrace = TABOO.graceSec
+    this.shake = 0.6
+    this.audio.hush(2.5)
+    this.stream.moment('warning', 0.2)
+    this.events.notice({
+      tone: 'warning',
+      title: `Pantangan dilanggar (${this.tabooLevel}/${TABOO.maxLevel})`,
+      detail,
+    })
+    if (this.mission.phase === 'explore' && this.mission.startEncounter()) {
+      this.audio.ui('objective')
+      this.events.notice({ tone: 'warning', ...this.def.encounterNotice })
+    }
+  }
+
+  private updateNature() {
+    if (!('aroma' in this.world)) return this.audio.nature(null)
+    const d = Math.hypot(this.player.pos.x - this.dock.x, this.player.pos.z - this.dock.z)
+    this.audio.nature(clamp(1 - d / 35, 0.12, 1))
+  }
+
+  private aromaHere() {
+    if (!('aroma' in this.world)) return null
+    return (this.world as World & Sanctuary).aroma(this.player.pos.x, this.player.pos.z)
+  }
+
+  private updateAroma(dt: number) {
+    const target = this.aromaHere()
+    if (target === null || this.aroma === null) return
+    this.aroma += (target - this.aroma) * damp(1.5, dt)
+    this.stage.setAroma(this.aroma)
+    // Dua ambang berbeda agar teks tidak berulang di batas area.
+    if (!this.sheltered && this.aroma > 0.75) {
+      this.sheltered = true
+      this.events.caption('Aroma harum Taru Menyan, napas terasa lega')
+    } else if (this.sheltered && this.aroma < 0.25) {
+      this.sheltered = false
+      this.events.caption('Aroma memudar, udara terasa berat')
+    }
+  }
+
   private updateAnomalySounds(dt: number) {
+    if (this.audio.hushed) return
     for (const { id, sound, every, range, caption } of this.def.ambientSounds) {
       this.soundIn[id] = (this.soundIn[id] ?? 0) - dt
       if (this.soundIn[id]! > 0) continue
@@ -504,6 +624,7 @@ export class Session {
     this.mission.phase = 'done'
     this.ghosts.forEach((g) => g.reset())
     this.stage.setNightVision(false)
+    this.stage.setAroma(null)
     this.events.end(
       scoreMission(this.mapId, status, this.mission, this.stream, this.player.health),
     )

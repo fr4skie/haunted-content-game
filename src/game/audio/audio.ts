@@ -45,6 +45,12 @@ export class AudioEngine {
   private sfx!: GainNode
   private wind!: GainNode
   private crickets!: GainNode
+  private natureBus!: GainNode
+  private lake!: GainNode
+  private lakeLevel: number | null = null
+  private hushLeft = 0
+  private bambooIn = 3
+  private plopIn = 2
   private drone!: GainNode
   private droneFilter!: BiquadFilterNode
   private dread!: GainNode
@@ -84,7 +90,33 @@ export class AudioEngine {
     this.ambience = ambience
     this.noteIn = 0.6
     this.tension = 0
+    this.hushLeft = 0
+    this.natureBus?.gain.cancelScheduledValues(0)
+    this.natureBus?.gain.setValueAtTime(1, this.ctx?.currentTime ?? 0)
     this.applyMix()
+  }
+
+  get hushed() {
+    return this.hushLeft > 0
+  }
+
+  /** Ambien danau dan bambu Map 02. null mematikannya, 1 berarti tepat di dermaga. */
+  nature(lake: number | null) {
+    if (lake === this.lakeLevel) return
+    if (lake !== null && this.lakeLevel !== null && Math.abs(lake - this.lakeLevel) < 0.02) return
+    this.lakeLevel = lake
+    this.applyMix()
+  }
+
+  /** Suara alam berhenti seketika, lalu kembali perlahan. */
+  hush(seconds: number) {
+    if (!this.ctx) return
+    const t = this.ctx.currentTime
+    this.hushLeft = Math.max(this.hushLeft, seconds)
+    const g = this.natureBus.gain
+    g.cancelScheduledValues(t)
+    g.setTargetAtTime(0, t, 0.02)
+    g.setTargetAtTime(1, t + this.hushLeft, 0.8)
   }
 
   private applyMix() {
@@ -94,6 +126,11 @@ export class AudioEngine {
     this.drone.gain.setTargetAtTime(muted ? 0 : 0.075 + this.tension * 0.09, t, 0.8)
     this.droneFilter.frequency.setTargetAtTime(170 + this.tension * 420, t, 0.6)
     this.dread.gain.setTargetAtTime(this.tension > 0.35 ? this.tension * 0.05 : 0, t, 0.5)
+    this.lake.gain.setTargetAtTime(
+      this.ambience && this.lakeLevel !== null ? 0.16 * this.lakeLevel : 0,
+      t,
+      0.5,
+    )
     this.wind.gain.setTargetAtTime(this.ambience ? 0.09 : 0, t, 1)
     // The insects fall silent when something is close.
     this.crickets.gain.setTargetAtTime(
@@ -131,7 +168,8 @@ export class AudioEngine {
     }
 
     // Wind: looped noise through a slowly wandering filter.
-    this.wind = gain(0, this.sfx)
+    this.natureBus = gain(1, this.sfx)
+    this.wind = gain(0, this.natureBus)
     const windFilter = ctx.createBiquadFilter()
     windFilter.type = 'bandpass'
     windFilter.frequency.value = 330
@@ -145,7 +183,7 @@ export class AudioEngine {
     osc('sine', 0.07, gain(190, windFilter.frequency as unknown as AudioNode))
 
     // Insects: two high tones pulsed at different rates.
-    this.crickets = gain(0, this.sfx)
+    this.crickets = gain(0, this.natureBus)
     for (const [freq, rate] of [
       [4150, 13],
       [4720, 9.3],
@@ -154,6 +192,21 @@ export class AudioEngine {
       osc('sine', freq, pulse)
       osc('square', rate, gain(0.5, pulse.gain as unknown as AudioNode))
     }
+
+    // Riak danau: noise teredam yang naik turun pelan.
+    this.lake = gain(0, this.natureBus)
+    const lap = gain(0.6, this.lake)
+    const waterFilter = ctx.createBiquadFilter()
+    waterFilter.type = 'lowpass'
+    waterFilter.frequency.value = 480
+    waterFilter.connect(lap)
+    const water = ctx.createBufferSource()
+    water.buffer = this.noiseBuffer
+    water.loop = true
+    water.connect(waterFilter)
+    water.start(0, 0.7)
+    osc('sine', 0.23, gain(0.35, lap.gain as unknown as AudioNode))
+    osc('sine', 0.11, gain(160, waterFilter.frequency as unknown as AudioNode))
 
     // Low drone, plus a dissonant layer that fades in with danger.
     this.droneFilter = ctx.createBiquadFilter()
@@ -204,7 +257,9 @@ export class AudioEngine {
         this.noteIn = calm ? 7 + Math.random() * 9 : 1.6 + Math.random() * 2.4
       }
     }
-    if (this.ambience) {
+    if (this.hushLeft > 0) this.hushLeft -= dt
+    if (this.ambience && this.hushLeft <= 0 && this.lakeLevel !== null) this.trunyanSounds(dt)
+    if (this.ambience && this.hushLeft <= 0) {
       this.nightIn -= dt
       if (this.nightIn <= 0) {
         this.nightIn = 14 + Math.random() * 20
@@ -213,7 +268,7 @@ export class AudioEngine {
             x: Math.random() * 60 - 30,
             y: 6,
             z: Math.random() * 60 - 30,
-          })
+          }, this.natureBus)
           this.tone(far, 'sine', 430, 360, 0.35, 0.16)
           this.tone(far, 'sine', 400, 330, 0.6, 0.16, 0.5)
         }
@@ -233,6 +288,31 @@ export class AudioEngine {
         this.breathIn = 1.1
         this.noise(this.sfx, 'bandpass', 900, 1500, 0.4, 0.07)
         this.noise(this.sfx, 'bandpass', 1100, 600, 0.45, 0.06, 0.5)
+      }
+    }
+  }
+
+  private trunyanSounds(dt: number) {
+    this.plopIn -= dt
+    if (this.plopIn <= 0) {
+      this.plopIn = 1.5 + Math.random() * 3
+      const level = 0.09 * this.lakeLevel!
+      this.noise(this.natureBus, 'bandpass', 900, 300, 0.22, level)
+      this.tone(this.natureBus, 'sine', 320, 190, 0.12, level * 0.5, 0.05)
+    }
+    this.bambooIn -= dt
+    if (this.bambooIn <= 0) {
+      this.bambooIn = 4 + Math.random() * 7
+      const l = this.ctx!.listener
+      const at = {
+        x: (l.positionX?.value ?? 0) + Math.random() * 24 - 12,
+        y: 3,
+        z: (l.positionZ?.value ?? 0) + Math.random() * 24 - 12,
+      }
+      const out = this.panned(at, this.natureBus)
+      this.tone(out, 'sawtooth', 150, 215, 0.7, 0.05)
+      for (let i = 0; i < 3; i++) {
+        this.tone(out, 'triangle', 640 - i * 70, 380, 0.05, 0.18, 0.5 + i * (0.12 + Math.random() * 0.15))
       }
     }
   }
@@ -368,7 +448,7 @@ export class AudioEngine {
     }
   }
 
-  private panned(p: Spot): AudioNode {
+  private panned(p: Spot, to: AudioNode = this.sfx): AudioNode {
     const panner = this.ctx!.createPanner()
     panner.panningModel = 'equalpower'
     panner.distanceModel = 'inverse'
@@ -377,7 +457,7 @@ export class AudioEngine {
     panner.positionX.value = p.x
     panner.positionY.value = p.y
     panner.positionZ.value = p.z
-    panner.connect(this.sfx)
+    panner.connect(to)
     return panner
   }
 

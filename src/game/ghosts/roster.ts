@@ -362,14 +362,162 @@ export class ShadowFigure extends Ghost {
   }
 }
 
-/** Map 02 signature. Same state machine as Pastor, with its own numbers and cues. */
-export class Leluhur extends Pastor {
+/** Data tambahan dari Session khusus aturan adat Map 02. */
+export interface AdatContext extends GhostContext {
+  /** Senter menyala atau kamera sedang diangkat. */
+  lit: boolean
+  /** 0 = tertib, maksimal 3. */
+  tabooLevel: number
+  /** Membungkam suara alam selama beberapa detik. */
+  hush(seconds: number): void
+}
+
+export interface TabooZone {
+  x: number
+  z: number
+  radius: number
+}
+
+export const TABOO = {
+  maxLevel: 3,
+  /** Jarak minimal dari pusat kurungan bambu sakral. */
+  cageRadius: 2.2,
+  /** Benda yang diambil di dalam radius ini dianggap sesajen. */
+  offeringRadius: 7,
+  /** Satu tingkat reda setelah sekian detik tanpa pelanggaran. */
+  calmSec: 75,
+  /** Jeda minimal antar pelanggaran zona. */
+  graceSec: 10,
+} as const
+
+/** Map 02 signature: mengamati dalam diam dan hanya mendekat saat tidak disorot. */
+export class Leluhur extends Ghost {
+  private omen = 0
+  private level = 0
+  private moveIn = 0
+  private stepIn = 0
+  private watched = false
+  private creeping = false
+
   constructor() {
-    super(GHOSTS.leluhur, {
-      appear: 'Kabut turun dari pohon besar',
-      warn: 'Suara berat menegurmu',
-      attack: 'Angin dingin menghantam',
-    })
+    super(GHOSTS.leluhur)
+  }
+
+  /** Disorot: cahaya aktif, mengarah kepadanya, dan tidak terhalang. */
+  private isLit(ctx: AdatContext) {
+    const { x, z, yaw } = ctx.player
+    const bearing = Math.atan2(x - this.pos.x, z - this.pos.z)
+    return (
+      ctx.lit &&
+      Math.abs(angleDelta(yaw, bearing)) < 0.45 &&
+      this.distance(ctx) < 24 &&
+      ctx.world.sees(this.pos.x, this.pos.z, x, z)
+    )
+  }
+
+  private relocate(ctx: AdatContext, min: number, max: number, offset: () => number) {
+    const spot = this.findSpot(ctx, min, max, offset)
+    if (spot) this.place(spot.x, spot.z, ctx)
+    return !!spot
+  }
+
+  think(dt: number, base: GhostContext) {
+    const ctx = base as AdatContext
+    const { player } = ctx
+    const level = ctx.tabooLevel
+    // Pelanggaran baru membuatnya segera datang.
+    if (level > this.level) this.cooldown = Math.min(this.cooldown, 2)
+    this.level = level
+    this.creeping = false
+
+    if (this.state === 'Hidden') {
+      if (!ctx.encounterStarted || this.cooldown > 0) return
+      if (this.omen <= 0) {
+        this.omen = 2
+        ctx.hush(3.2)
+        return
+      }
+      this.omen -= dt
+      if (this.omen > 0) return
+      const side = Math.random() < 0.5 ? -1 : 1
+      const found = this.relocate(ctx, 14 - level * 2, 20 - level * 2, () => side * Math.random() * 0.7)
+      if (!found) {
+        this.cooldown = 2
+        return
+      }
+      this.moveIn = 6
+      this.enter('Appear')
+      ctx.sound('bell', this.pos, 'Lonceng sayup dari balik kabut')
+      return
+    }
+    if (this.state === 'Disappear') return
+
+    const d = this.distance(ctx)
+    this.watched = this.isLit(ctx)
+    this.face(player.x, player.z, dt, this.watched ? 1 : 3)
+    if (d > 34) return this.vanish(ctx, this.rest(level))
+
+    switch (this.state) {
+      case 'Appear':
+        if (this.stateSec > 1.5) this.enter('Observe')
+        break
+      case 'Observe':
+        if (!this.watched && this.stateSec > 4 - level) this.enter('Approach')
+        else if (this.stateSec > 22) this.vanish(ctx, this.rest(level))
+        break
+      case 'Approach': {
+        if (this.watched) {
+          this.enter('Observe')
+          break
+        }
+        this.creeping = true
+        this.walk(player.x, player.z, this.def.walkSpeed * (0.45 + level * 0.2), dt, ctx)
+        this.stepIn -= dt
+        if (this.stepIn <= 0) {
+          this.stepIn = 2.6 - level * 0.4
+          ctx.sound('rustle', this.pos, 'Daun kering bergesek')
+        }
+        // Berpindah hanya saat berada di luar pandangan pemain.
+        this.moveIn -= dt
+        const bearing = Math.atan2(player.x - this.pos.x, player.z - this.pos.z)
+        if (this.moveIn <= 0 && Math.abs(angleDelta(player.yaw, bearing)) > 1.3) {
+          this.moveIn = 9 - level * 2
+          const side = Math.random() < 0.5 ? -1 : 1
+          const near = Math.max(6, d - 3 - level)
+          this.relocate(ctx, near, near + 3, () => side * (1.3 + Math.random() * 0.8))
+        }
+        if (this.distance(ctx) < this.def.range + 1.5) {
+          this.enter('Warn')
+          ctx.sound('pastor-warn', this.pos, 'Napas berat di balik topeng kayu')
+        }
+        break
+      }
+      case 'Warn':
+        // Sorotan tepat waktu membatalkan serangan.
+        if (this.watched) this.enter('Observe')
+        else if (this.stateSec > 2 - level * 0.3 && this.attackCooldown <= 0) {
+          this.enter('Attack')
+          ctx.sound('attack', this.pos, 'Angin dingin menghantam')
+        }
+        break
+      case 'Attack':
+        if (this.attackStep(ctx, 0.55, 1.6)) this.vanish(ctx, this.rest(level))
+        break
+      default:
+        this.enter('Observe')
+    }
+  }
+
+  private rest(level: number) {
+    return Math.max(5, 18 - level * 5)
+  }
+
+  protected animate(_dt: number, time: number) {
+    const { head, armL, armR, body } = this.model.parts
+    const reach = this.state === 'Attack' ? -1.5 : this.state === 'Warn' ? -0.6 : 0
+    armL!.rotation.x = armR!.rotation.x = reach
+    head!.rotation.z = this.watched ? 0.16 : Math.sin(time * 0.35) * 0.05
+    body!.rotation.z = Math.sin(time * (this.creeping ? 2 : 0.5)) * (this.creeping ? 0.025 : 0.008)
   }
 }
 

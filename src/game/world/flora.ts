@@ -140,3 +140,136 @@ export function grassTuft(rng: Rng): BufferGeometry {
   geo.setAttribute('position', new BufferAttribute(new Float32Array(tri), 3))
   return part(geo, 0x71875a, {}, 0.25, rng)
 }
+
+/* ---------------- Pohon mati (Map 01) ---------------- */
+
+const DEAD = 0x51463d
+const DEAD_DARK = 0x3d352f
+
+const v3 = (x: number, y: number, z: number) => new Vector3(x, y, z)
+
+const sidesFor = (r: number) => (r > 0.14 ? 8 : r > 0.05 ? 5 : 3)
+
+/** Ruas meruncing yang dipakai batang, akar, dan ranting. */
+const bough = (a: Vector3, b: Vector3, r1: number, r2: number, rng: Rng, hex = DEAD) =>
+  limb(a, b, r1, r2, hex, rng, sidesFor(r1), 'bark')
+
+/** Cabang patah-patah tanpa daun. Ujung terakhirnya runcing seperti cakar. */
+function deadBranch(
+  parts: BufferGeometry[],
+  from: Vector3,
+  dir: Vector3,
+  len: number,
+  r: number,
+  depth: number,
+  rng: Rng,
+) {
+  const jitter = () => v3(rng() - 0.5, rng() - 0.45, rng() - 0.5)
+  const mid = from.clone().addScaledVector(dir, len * 0.5).addScaledVector(jitter(), len * 0.22)
+  const bend = dir.clone().addScaledVector(jitter(), 0.7).normalize()
+  const to = mid.clone().addScaledVector(bend, len * 0.5)
+  const end = depth === 0 ? 0.006 : r * 0.6
+  parts.push(bough(from, mid, r, r * 0.8, rng))
+  parts.push(bough(mid, to, r * 0.8, end, rng))
+  if (depth === 0) return
+
+  const spur = bend.clone().addScaledVector(jitter(), 1.8).normalize()
+  parts.push(bough(mid, mid.clone().addScaledVector(spur, len * 0.45), r * 0.35, 0.005, rng, DEAD_DARK))
+  const turn = rng() * Math.PI * 2
+  for (let i = 0; i < 2; i++) {
+    const a = turn + i * Math.PI + rng() * 0.8
+    const next = v3(Math.cos(a) * 0.8, 0.15 + rng() * 0.7, Math.sin(a) * 0.8)
+      .addScaledVector(bend, 0.7)
+      .normalize()
+    deadBranch(parts, to, next, len * (0.62 + rng() * 0.2), end, depth - 1, rng)
+  }
+}
+
+/** Akar yang merambat keluar dari pangkal batang. */
+function roots(parts: BufferGeometry[], radius: number, rng: Rng) {
+  const turn = rng() * Math.PI * 2
+  for (let i = 0; i < 5; i++) {
+    const a = turn + (i / 5) * Math.PI * 2 + rng() * 0.6
+    const reach = radius * (2.4 + rng() * 1.4)
+    parts.push(
+      bough(
+        v3(0, 0.42, 0),
+        v3(Math.cos(a) * reach, -0.08, Math.sin(a) * reach),
+        radius * 0.62,
+        0.025,
+        rng,
+        DEAD_DARK,
+      ),
+    )
+  }
+}
+
+/** Pohon kering: batang melengkung berakar, ranting tajam, tanpa daun. */
+export function deadTree(rng: Rng): BufferGeometry {
+  const parts: BufferGeometry[] = []
+  const sway = rng() * Math.PI * 2
+  const sx = Math.cos(sway)
+  const sz = Math.sin(sway)
+  const spine = [
+    v3(0, -0.3, 0),
+    v3(sx * 0.22, 0.8, sz * 0.22),
+    v3(sx * 0.3, 1.7, sz * 0.3),
+    v3(-sx * 0.05, 2.6, -sz * 0.05),
+    v3(sx * 0.08, 3.5, sz * 0.08),
+  ]
+  const radii = [0.34, 0.24, 0.19, 0.15, 0.11]
+  for (let i = 1; i < spine.length; i++) {
+    parts.push(bough(spine[i - 1]!, spine[i]!, radii[i - 1]!, radii[i]!, rng))
+  }
+  roots(parts, 0.3, rng)
+
+  const turn = rng() * Math.PI * 2
+  const starts = [2, 3, 3, 4]
+  starts.forEach((node, i) => {
+    const a = turn + i * 2.3 + rng() * 0.5
+    const dir = v3(Math.cos(a), 0.45 + rng() * 0.6, Math.sin(a)).normalize()
+    deadBranch(parts, spine[node]!, dir, 1.35 + rng() * 0.45, radii[node]! * 0.65, 2, rng)
+  })
+  deadBranch(parts, spine[4]!, v3(sx * 0.3, 1, sz * 0.3).normalize(), 1.2, 0.1, 2, rng)
+  return merge(parts)
+}
+
+/**
+ * Pohon mati dengan satu dahan rendah ke arah -X sebagai gantungan lentera.
+ * Dahan melewati titik (-0.62, 3.32, 0), tepat di atas lentera.
+ */
+export function lanternTree(rng: Rng): BufferGeometry {
+  const parts: BufferGeometry[] = []
+  const foot = v3(0, -0.3, 0)
+  const waist = v3(0.16, 1.5, 0.05)
+  const neck = v3(0, 2.85, 0)
+  const crown = v3(0.2, 3.9, 0)
+  parts.push(bough(foot, waist, 0.3, 0.2, rng))
+  parts.push(bough(waist, neck, 0.2, 0.15, rng))
+  parts.push(bough(neck, crown, 0.15, 0.1, rng))
+  roots(parts, 0.26, rng)
+
+  const elbow = v3(-0.34, 3.3, 0)
+  const tip = v3(-0.8, 3.33, 0)
+  parts.push(bough(neck, elbow, 0.11, 0.08, rng))
+  parts.push(bough(elbow, tip, 0.08, 0.045, rng))
+  parts.push(bough(tip, v3(-1.15, 3.62, 0.12), 0.045, 0.006, rng))
+
+  deadBranch(parts, crown, v3(0.5, 1, 0.3).normalize(), 1.2, 0.09, 2, rng)
+  deadBranch(parts, crown, v3(-0.2, 1, -0.5).normalize(), 1.1, 0.08, 2, rng)
+  deadBranch(parts, neck, v3(1, 0.5, -0.2).normalize(), 1.2, 0.09, 1, rng)
+  return merge(parts)
+}
+
+/** Rumpun batang kering yang rapat, pengganti bambu sebagai penghalang pandang. */
+export function deadThicket(rng: Rng): BufferGeometry {
+  const parts: BufferGeometry[] = []
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + rng() * 0.6
+    const r = 0.2 + rng() * 0.45
+    const foot = v3(Math.cos(a) * r, -0.2, Math.sin(a) * r)
+    const lean = v3(Math.cos(a) * 0.35, 1, Math.sin(a) * 0.35).normalize()
+    deadBranch(parts, foot, lean, 1.7 + rng() * 0.9, 0.085, 1, rng)
+  }
+  return merge(parts)
+}

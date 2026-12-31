@@ -18,7 +18,7 @@ import { clamp, createRng, type Rng } from '../core/math'
 import type { ItemId } from '../config/items'
 import type { EvidenceTarget } from '../systems/recorder'
 import { Colliders } from './colliders'
-import { backdropTree, bamboo, banyan, frangipani, grassTuft } from './flora'
+import { deadThicket, deadTree, grassTuft, lanternTree } from './flora'
 import { box, merge, part, surfaceMaterials, zoneSurfaces } from './kit'
 import { missionItemGeometry } from './missionItems'
 import * as props from './props'
@@ -31,7 +31,7 @@ const ZONES: Zone[] = [
   { id: 'main', name: 'Blok Tengah', x: 0, z: 12, radius: 14 },
   { id: 'investigation', name: 'Makam Lama', x: -25, z: 3, radius: 10 },
   { id: 'hidden', name: 'Pos Penjaga Lama', x: -32, z: -29, radius: 7 },
-  { id: 'encounter', name: 'Beringin Tua', x: 8, z: -27, radius: 12 },
+  { id: 'encounter', name: 'Pohon Mati Tua', x: 8, z: -27, radius: 12 },
   { id: 'extraction', name: 'Gerbang Timur', x: 41, z: 5, radius: 5 },
 ]
 
@@ -96,9 +96,15 @@ export function buildCemetery(): World {
 
   group.add(buildGround(surfaces, rng))
 
+  // Penanda untuk Stage: atmosfer gelap dan kabut tebal hanya di map ini.
+  const deepNight = new Object3D()
+  deepNight.name = 'deep-night'
+  group.add(deepNight)
+
   // Landmarks -------------------------------------------------------------
-  addMesh(banyan(rng), 8, -35)
-  solid.circle(8, -35, 2.5)
+  const elder = addMesh(deadTree(rng), 8, -35)
+  elder.scale.setScalar(1.75)
+  solid.circle(8, -35, 0.7)
   addMesh(props.pavilion(rng), -27, 3)
   for (const x of [-28.9, -25.1])
     for (const z of [1.1, 4.9]) solid.circle(x, z, 0.16, false)
@@ -112,32 +118,43 @@ export function buildCemetery(): World {
   addMesh(props.gate(rng), 44.6, 5, Math.PI / 2)
   buildWalls(addMesh, rng)
 
-  // Lamps -----------------------------------------------------------------
-  const glow = new MeshBasicMaterial({ color: 0xffc271 })
-  for (const lamp of LAMPS) {
-    addMesh(props.lampPost(rng), lamp.x, lamp.z)
-    solid.circle(lamp.x, lamp.z, 0.14, false)
-    const glass = new Mesh(props.lampGlass(), glow)
-    glass.position.set(lamp.x + 0.62, height(lamp.x, lamp.z) + 2.8, lamp.z)
-    group.add(glass)
-    const light = new PointLight(0xffa94f, 26, 17, 1.5)
+  // Lentera gantung -------------------------------------------------------
+  const frameGeo = props.hangingLantern(rng)
+  const glassGeo = props.hangingLanternGlass()
+  const hang = (x: number, y: number, z: number, material: MeshBasicMaterial) => {
+    const frame = new Mesh(frameGeo, surfaces)
+    const glass = new Mesh(glassGeo, material)
+    frame.position.set(x, y, z)
+    glass.position.set(x, y, z)
+    group.add(frame, glass)
+    return glass
+  }
+  // Warna di atas 1 agar kaca tetap berpendar (bloom) di tengah kabut.
+  const glow = new MeshBasicMaterial({ color: new Color(0xffb060).multiplyScalar(1.8) })
+  const lampLights = LAMPS.map((lamp) => {
+    // Diputar setengah lingkaran agar dahan menjulur ke +X.
+    addMesh(lanternTree(rng), lamp.x, lamp.z, Math.PI)
+    solid.circle(lamp.x, lamp.z, 0.3, false)
+    const glass = hang(lamp.x + 0.62, height(lamp.x, lamp.z) + 2.8, lamp.z, glow)
+    const light = new PointLight(0xff9a45, 7, 8, 1.6)
     light.position.copy(glass.position)
     group.add(light)
-  }
+    return light
+  })
 
   // Anomalies -------------------------------------------------------------
-  addMesh(props.lampPost(rng), LANTERN.x, LANTERN.z, Math.PI)
-  solid.circle(LANTERN.x, LANTERN.z, 0.14, false)
+  addMesh(lanternTree(rng), LANTERN.x, LANTERN.z)
+  solid.circle(LANTERN.x, LANTERN.z, 0.3, false)
   const lanternMat = new MeshBasicMaterial({ color: 0x9fe0c0 })
-  const lantern = new Mesh(props.lampGlass(), lanternMat)
-  lantern.position.set(
+  const lantern = hang(
     LANTERN.x - 0.62,
     height(LANTERN.x, LANTERN.z) + 2.8,
     LANTERN.z,
+    lanternMat,
   )
-  const lanternLight = new PointLight(0x9fe0c0, 14, 12, 1.5)
+  const lanternLight = new PointLight(0x9fe0c0, 9, 9, 1.5)
   lanternLight.position.copy(lantern.position)
-  group.add(lantern, lanternLight)
+  group.add(lanternLight)
 
   addMesh(props.swingFrame(rng), SWING.x, SWING.z, 0.5)
   const swing = addMesh(props.swingSeat(rng), SWING.x, SWING.z, 0.5, 2.8)
@@ -259,71 +276,77 @@ export function buildCemetery(): World {
     pathDistance(x, z) > 1.3 + margin &&
     reserved.every((k) => Math.hypot(k.x - x, k.z - z) > k.r + margin * 0.4)
 
-  const kinds = props.graves(rng)
-  const gravePlaces: Placement[][] = kinds.map(() => [])
-  for (let gx = -40; gx <= 40; gx += 2.9) {
-    for (let gz = -40; gz <= 38; gz += 4) {
-      const x = gx + rng() * 0.5
-      const z = gz + rng() * 0.8
-      if (rng() < 0.27 || !clearOf(x, z, 0.9)) continue
-      gravePlaces[Math.floor(rng() * kinds.length)]!.push({
-        x,
-        z,
-        yaw: (rng() - 0.5) * 0.08,
-        scale: 0.94 + rng() * 0.14,
-      })
-      solid.box(x, z, 0.5, 0.98)
-      reserved.push({ x, z, r: 1.05 })
+  // Instance dipecah per petak 30 m agar yang di luar pandangan tidak digambar.
+  const scatter = (
+    geo: BufferGeometry,
+    material: Material | Material[],
+    places: Placement[],
+    shadows = true,
+  ) => {
+    const cells = new Map<string, Placement[]>()
+    for (const p of places) {
+      const key = `${Math.floor((p.x + 45) / 30)},${Math.floor((p.z + 45) / 30)}`
+      const cell = cells.get(key)
+      if (cell) cell.push(p)
+      else cells.set(key, [p])
     }
+    for (const cell of cells.values()) group.add(instances(geo, material, cell, shadows))
   }
-  kinds.forEach((geo, i) => group.add(instances(geo, surfaces, gravePlaces[i]!)))
 
-  const treeKinds = [frangipani(rng), frangipani(rng), frangipani(rng)]
+  // Pohon ditempatkan sebelum makam supaya tetap kebagian ruang.
+  const treeKinds = [deadTree(rng), deadTree(rng), deadTree(rng)]
   const treePlaces: Placement[][] = treeKinds.map(() => [])
-  for (let tries = 0, placed = 0; tries < 900 && placed < 46; tries++) {
+  for (let tries = 0, placed = 0; tries < 900 && placed < 42; tries++) {
     const x = rng() * 82 - 41
     const z = rng() * 82 - 41
-    if (!clearOf(x, z, 0.6)) continue
-    const scale = 0.95 + rng() * 0.45
+    if (!clearOf(x, z, 0.9)) continue
+    const scale = 0.85 + rng() * 0.4
     treePlaces[placed % 3]!.push({ x, z, yaw: rng() * 6.28, scale })
-    solid.circle(x, z, 0.32 * scale)
-    reserved.push({ x, z, r: 2 })
+    solid.circle(x, z, 0.3 * scale)
+    reserved.push({ x, z, r: 1.3 })
     placed++
   }
-  treeKinds.forEach((geo, i) => group.add(instances(geo, surfaces, treePlaces[i]!)))
+  treeKinds.forEach((geo, i) => scatter(geo, surfaces, treePlaces[i]!))
 
-  // Bamboo screens the hidden zone from the main path.
-  const bambooPlaces: Placement[] = [
+  const graveKinds = props.cemeteryGraves(rng)
+  const gravePlaces: Placement[][] = graveKinds.map(() => [])
+  // Bobot kemunculan: nisan biasa paling sering, makam terbuka paling jarang.
+  const mix = [0, 0, 0, 1, 1, 2, 2, 3, 4, 4, 5]
+  for (let col = 0; col <= 43; col++) {
+    // Setiap kolom ketujuh dikosongkan sebagai lorong antarblok.
+    if (col % 7 === 3) continue
+    for (let gz = -41; gz <= 40; gz += 2.9) {
+      const x = -40.5 + col * 1.85 + (rng() - 0.5) * 0.15
+      const z = gz + (rng() - 0.5) * 0.25
+      if (rng() < 0.07 || !clearOf(x, z, 0.9)) continue
+      gravePlaces[mix[Math.floor(rng() * mix.length)]!]!.push({
+        x,
+        z,
+        yaw: (rng() - 0.5) * 0.12,
+        scale: 0.92 + rng() * 0.12,
+      })
+      // Collider sedikit lebih kecil dari model agar sela makam bisa dilewati.
+      solid.box(x, z, 0.4, 0.85)
+    }
+  }
+  graveKinds.forEach((geo, i) => scatter(geo, surfaces, gravePlaces[i]!))
+
+  // Rumpun kering menutupi zona tersembunyi dari jalur utama.
+  const thicketPlaces: Placement[] = [
     [-26, -20], [-23.5, -23], [-24, -27], [-37, -21], [-40, -25], [-26, -33],
     [30, -30], [33, -27], [35, 30], [-36, 30], [-33, 33],
   ].map(([x, z]) => ({ x: x!, z: z!, yaw: rng() * 6, scale: 0.9 + rng() * 0.3 }))
-  bambooPlaces.forEach((b) => solid.circle(b.x, b.z, 1.05))
-  group.add(instances(bamboo(rng), surfaces, bambooPlaces))
-
-  const ring: Placement[] = []
-  for (let i = 0; i < 66; i++) {
-    const a = (i / 66) * Math.PI * 2
-    const r = 51 + rng() * 9
-    // Square off the ring so it hugs the walls.
-    const k = 1 / Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a)))
-    const reach = Math.min(r * k, 68)
-    ring.push({
-      x: Math.cos(a) * reach,
-      z: Math.sin(a) * reach,
-      yaw: rng() * 6,
-      scale: 0.9 + rng() * 0.6,
-    })
-  }
-  group.add(instances(backdropTree(rng), surfaces, ring, false))
+  thicketPlaces.forEach((b) => solid.circle(b.x, b.z, 0.8))
+  scatter(deadThicket(rng), surfaces, thicketPlaces)
 
   const tufts: Placement[] = []
-  for (let i = 0; i < 1100; i++) {
+  for (let i = 0; i < 800; i++) {
     const x = rng() * 86 - 43
     const z = rng() * 86 - 43
     if (pathDistance(x, z) < 1.2) continue
     tufts.push({ x, z, yaw: rng() * 6, scale: 0.8 + rng() * 0.9 })
   }
-  group.add(instances(grassTuft(rng), blades, tufts, false))
+  scatter(grassTuft(rng), blades, tufts, false)
 
   return {
     group,
@@ -355,7 +378,10 @@ export function buildCemetery(): World {
     update(_dt, time) {
       // Slow, smooth pulse: never a strobe.
       const pulse = 0.55 + 0.45 * Math.sin(time * 1.7) * Math.sin(time * 0.6 + 1)
-      lanternLight.intensity = 14 * pulse
+      lanternLight.intensity = 9 * pulse
+      lampLights.forEach((light, i) => {
+        light.intensity = 7 + Math.sin(time * 2.1 + i * 2) * 0.6
+      })
       lanternMat.color.setHex(0x9fe0c0).multiplyScalar(0.25 + pulse * 0.75)
       swing.rotation.x = Math.sin(time * 1.9) * 0.42
       for (const item of interactables) {

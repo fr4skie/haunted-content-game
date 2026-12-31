@@ -1,9 +1,11 @@
 import {
-  AdditiveBlending, BufferAttribute, BufferGeometry, CatmullRomCurve3, Color, ConeGeometry,
-  CylinderGeometry, DataTexture, Float32BufferAttribute, Group, IcosahedronGeometry, LatheGeometry,
-  Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, PointsMaterial, SphereGeometry,
-  TorusGeometry, TubeGeometry, Vector2, Vector3,
+  AdditiveBlending, AnimationMixer, Box3, BufferAttribute, BufferGeometry, CatmullRomCurve3, Color,
+  ConeGeometry, CylinderGeometry, DataTexture, Float32BufferAttribute, Group, IcosahedronGeometry,
+  LatheGeometry, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, PointsMaterial, SkinnedMesh,
+  SphereGeometry, TorusGeometry, TubeGeometry, Vector2, Vector3, type Material,
 } from 'three'
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import type { GhostId } from '../config/ghosts'
 import { createRng, type Rng } from '../core/math'
 import { box, merge, part } from '../world/kit'
@@ -19,6 +21,87 @@ type V3 = [number, number, number]
 type Add = (name: string, geo: BufferGeometry, y?: number, x?: number, z?: number) => Mesh
 type Eyes = (parent: Mesh, y: number, z: number, dx: number, color: number, r?: number) => void
 type Builder = (add: Add, rng: Rng, eyes: Eyes) => void
+
+/** Model eksternal per hantu. Untuk menambah hantu lain, cukup tambahkan satu baris. */
+export const GLB_MODELS: Partial<Record<GhostId, string>> = {
+  kuntilanak: '/models/ghosts/kuntilanak.glb',
+  pocong: '/models/ghosts/pocong.glb',
+  'pocong-lawang': '/models/ghosts/pocong.glb',
+}
+
+/** Tinggi akhir model .glb dalam meter. */
+const GLB_HEIGHT = 1.8
+
+/** Koreksi arah hadap (radian) bila model tidak menghadap +Z. Contoh: { pocong: Math.PI } */
+const GLB_YAW: Partial<Record<GhostId, number>> = {
+  kuntilanak: Math.PI / 2,
+}
+
+
+/** Material pengganti: mesh prosedural tidak digambar, tetapi tetap bisa kena raycast. */
+const HIDDEN = new MeshBasicMaterial({ visible: false })
+
+const loader = new GLTFLoader()
+const glbCache = new Map<string, Promise<GLTF>>()
+
+/** Satu URL hanya diunduh sekali, termasuk bila dipakai beberapa hantu. */
+function loadGlb(url: string): Promise<GLTF> {
+  let request = glbCache.get(url)
+  if (!request) {
+    request = loader.loadAsync(url).catch((error: unknown) => {
+      glbCache.delete(url) // Boleh dicoba lagi pada pemanggilan berikutnya.
+      throw error
+    })
+    glbCache.set(url, request)
+  }
+  return request
+}
+
+/** Kloning, samakan tinggi, taruh di tengah, dan tempelkan alas model di y = 0. */
+function prepareGlb(gltf: GLTF, yaw: number, castShadow: boolean) {
+  const model = cloneSkinned(gltf.scene)
+  const turned = new Group()
+  turned.rotation.y = yaw
+  turned.add(model)
+  turned.updateMatrixWorld(true)
+
+  // precise = true agar pose tulang pada SkinnedMesh ikut dihitung.
+  const bounds = new Box3().setFromObject(turned, true)
+  const size = bounds.getSize(new Vector3())
+  const center = bounds.getCenter(new Vector3())
+  const scale = size.y > 0 ? GLB_HEIGHT / size.y : 1
+
+  const holder = new Group()
+  holder.scale.setScalar(scale)
+  holder.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale)
+  holder.add(turned)
+
+  const materials: { mat: Material; opacity: number; alphaTest: number }[] = []
+  // Material dikloning per hantu supaya opasitas tiap hantu tidak saling memengaruhi.
+  const own = (source: Material) => {
+    const mat = source.clone()
+    mat.transparent = true
+    materials.push({ mat, opacity: source.opacity, alphaTest: source.alphaTest })
+    return mat
+  }
+
+  model.traverse((node) => {
+    if (!(node instanceof Mesh)) return
+    node.material = Array.isArray(node.material) ? node.material.map(own) : own(node.material)
+    node.castShadow = castShadow
+    node.receiveShadow = true
+    // Raycast memakai mesh prosedural yang jauh lebih ringan.
+    node.raycast = () => {}
+    // Bounds SkinnedMesh tidak selalu mengikuti animasi, jadi jangan di-cull.
+    if (node instanceof SkinnedMesh) node.frustumCulled = false
+  })
+
+  const clip = gltf.animations.find((a) => /idle/i.test(a.name)) ?? gltf.animations[0]
+  const mixer = clip ? new AnimationMixer(model) : null
+  if (mixer && clip) mixer.clipAction(clip).play()
+
+  return { holder, materials, mixer }
+}
 
 /** Soft round sprite for the mist, generated once. */
 const mistMap = (() => {
@@ -206,21 +289,47 @@ const BUILDERS: Record<GhostId, Builder> = {
     eyes(body, 1.83, 0.37, 0.065, 0xff2a12, 0.018)
   },
 
+  /** Penjaga fiktif Map 02: jubah serat daun kering berlapis dan topeng kayu purba. */
   leluhur(add, rng, eyes) {
-    const CLOTH = 0x241f1c
-    const body = add('body', merge([
-      part(drape([[0.5, 0.02], [0.36, 0.6], [0.28, 1.15], [0.36, 1.55], [0.1, 1.75]], 10), CLOTH, {}, 0.18, rng),
-      part(new CylinderGeometry(0.3, 0.31, 0.14, 24), 0x6b4a22, { p: [0, 1.1, 0] }, 0.12, rng),
-      part(tube([[-0.28, 1.62, 0.12], [0, 1.4, 0.37], [0.22, 1.1, 0.32], [0.28, 0.7, 0.34]], 0.04, 16), 0x5c4a2e, {}, 0.15, rng),
-      ...face(rng, 0xbdb9a6, 1.9, 0.02),
-      part(new CylinderGeometry(0.13, 0.16, 0.1, 16), 0x3a2616, { p: [0, 2.05, 0] }, 0.2, rng),
-      // Long white beard.
-      ...[-3, -2, -1, 0, 1, 2, 3].map((i) =>
-        part(tube([[i * 0.022, 1.8, 0.13], [i * 0.035, 1.6, 0.2], [i * 0.02, 1.34 + Math.abs(i) * 0.04, 0.36]], 0.009), 0xc8c6bb, {}, 0.1, rng),
-      ),
+    const LEAVES = [0x6a5530, 0x55441f, 0x7a6236, 0x463719] as const
+    const WOOD = 0x5a3d22
+    const HOLE = 0x070403
+    /** Satu lingkar helai daun yang menggantung dan sedikit mengembang. */
+    const tier = (y: number, radius: number, count: number, length: number) =>
+      Array.from({ length: count }, (_, i) => {
+        const a = ((i + rng() * 0.6) / count) * Math.PI * 2
+        const len = length * (0.75 + rng() * 0.5)
+        const leaf = new ConeGeometry(0.05, len, 3, 1, true).scale(1, 1, 0.25).rotateY(a)
+        return part(leaf, LEAVES[i % LEAVES.length]!, {
+          p: [Math.sin(a) * radius, y - len / 2, Math.cos(a) * radius],
+          r: [Math.PI - Math.cos(a) * 0.22, 0, -Math.sin(a) * 0.22],
+        }, 0.25, rng)
+      })
+
+    add('body', merge([
+      part(drape([[0.34, 0.04], [0.26, 0.9], [0.3, 1.55], [0.12, 1.9]], 11, 0.2), 0x2c2313, {}, 0.2, rng),
+      ...tier(1.95, 0.16, 26, 0.42),
+      ...tier(1.7, 0.3, 36, 0.52),
+      ...tier(1.35, 0.3, 36, 0.55),
+      ...tier(1.0, 0.33, 38, 0.56),
+      ...tier(0.65, 0.36, 40, 0.58),
     ]))
-    eyes(body, 1.925, 0.15, 0.047, 0xe8f4d8)
-    for (const s of [-1, 1]) add(s < 0 ? 'armL' : 'armR', arm(rng, CLOTH, 0xbdb9a6, 0.8, 0.09), 1.6, s * 0.38)
+    const head = add('head', merge([
+      // Bidang pahatan sengaja kasar agar terlihat seperti kayu tua.
+      part(new IcosahedronGeometry(0.2, 1), WOOD, { s: [0.82, 1.4, 0.55] }, 0.18, rng),
+      part(box(0.28, 0.05, 0.07), 0x3d2815, { p: [0, 0.08, 0.1] }, 0.1, rng),
+      part(box(0.045, 0.17, 0.07), 0x4a321b, { p: [0, -0.02, 0.12] }, 0.1, rng),
+      ...[-0.065, 0.065].map((x) =>
+        part(new SphereGeometry(0.038, 8, 6), HOLE, { p: [x, 0.035, 0.095], s: [1.2, 0.7, 0.5] }, 0, rng),
+      ),
+      part(box(0.13, 0.025, 0.03), HOLE, { p: [0, -0.15, 0.095] }, 0, rng),
+      ...[-0.1, -0.03, 0.05, 0.11].map((x) =>
+        part(tube([[x, 0.24, 0.05], [x * 0.9, 0.05, 0.11], [x * 1.1, -0.2, 0.06]], 0.004), 0x2a1a0c, {}, 0.05, rng),
+      ),
+      ...tier(0.34, 0.14, 22, 0.3),
+    ]), 2.12, 0, 0.06)
+    eyes(head, 0.035, 0.115, 0.065, 0x8a6a2a, 0.008)
+    for (const s of [-1, 1]) add(s < 0 ? 'armL' : 'armR', arm(rng, 0x463719, WOOD, 0.82, 0.075), 1.72, s * 0.36)
   },
 
   lost(add, rng, eyes) {
@@ -304,6 +413,7 @@ export function buildGhost(id: GhostId): GhostModel {
   }
 
   const glows: { mat: MeshBasicMaterial; base: Color }[] = []
+  const eyeMeshes: Mesh[] = []
   const eyes: Eyes = (parent, y, z, dx, color, r = 0.013) => {
     const mat = new MeshBasicMaterial({ color, transparent: true, opacity: 0, toneMapped: false })
     glows.push({ mat, base: new Color(color) })
@@ -311,6 +421,7 @@ export function buildGhost(id: GhostId): GhostModel {
       const eye = new Mesh(new SphereGeometry(r, 8, 6), mat)
       eye.position.set(s * dx, y, z)
       parent.add(eye)
+      eyeMeshes.push(eye)
     }
   }
   BUILDERS[id](add, rng, eyes)
@@ -337,9 +448,26 @@ export function buildGhost(id: GhostId): GhostModel {
   mist.raycast = () => {}
   root.add(mist)
 
+  let glb: ReturnType<typeof prepareGlb> | null = null
+  let opacity = 0
+
+  const applyGlbOpacity = () => {
+    if (!glb) return
+    const alpha = opacity * (peak[id] ?? 1)
+    for (const m of glb.materials) {
+      m.mat.opacity = m.opacity * alpha
+      // Ambang alpha ikut turun agar model cutout tidak hilang mendadak saat memudar.
+      if (m.alphaTest > 0) m.mat.alphaTest = Math.max(0.001, m.alphaTest * alpha)
+    }
+  }
+
   // Self-contained idle motion, so roster.ts needs no changes.
-  parts.body!.onBeforeRender = () => {
+  // Dipasang di mist karena mesh prosedural bisa disembunyikan setelah .glb dimuat.
+  let last = performance.now() / 1000
+  mist.onBeforeRender = () => {
     const t = performance.now() / 1000
+    glb?.mixer?.update(Math.min(0.1, t - last))
+    last = t
     time.value = t
     mist.rotation.y = t * 0.15
     mist.position.y = Math.sin(t * 0.8) * 0.05
@@ -347,14 +475,34 @@ export function buildGhost(id: GhostId): GhostModel {
     for (const g of glows) g.mat.color.copy(g.base).multiplyScalar(blink * (0.8 + Math.sin(t * 2.3) * 0.2))
   }
 
+  // Model prosedural tampil dulu, lalu diganti setelah .glb siap. Bila gagal, tetap prosedural.
+  const url = GLB_MODELS[id]
+  if (url) {
+    loadGlb(url)
+      .then((gltf) => {
+        glb = prepareGlb(gltf, GLB_YAW[id] ?? 0, !dark && !faint)
+        applyGlbOpacity()
+        // Objek parts.body dan parts.head tetap sama, hanya tampilannya yang disembunyikan.
+        for (const mesh of Object.values(parts)) mesh.material = HIDDEN
+        for (const eye of eyeMeshes) eye.visible = false
+        // Menempel pada body agar ikut gerakan yang diatur roster.ts.
+        parts.body!.add(glb.holder)
+      })
+      .catch((error: unknown) => {
+        console.warn(`Gagal memuat ${url}, memakai model prosedural.`, error)
+      })
+  }
+
   root.visible = false
   return {
     root,
     parts,
     setOpacity(value) {
+      opacity = value
       material.opacity = value * (peak[id] ?? 1)
       mistMat.opacity = value * (faint ? 0.05 : dark ? 0.22 : 0.07)
       for (const g of glows) g.mat.opacity = value * (faint ? 0.3 : 0.85)
+      applyGlbOpacity()
       root.visible = value > 0.01
     },
   }
